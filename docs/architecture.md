@@ -1,0 +1,36 @@
+# Twiggy v1 architecture
+
+The eight MCP tool designs are agreed. See [ADR 006](adr/006-order-lifecycle.md) for placement, tracking, cancellation and demo timing. See the [product brief and required tool names](idea.md) and [development gates](roadmap.md). See [ADR 005](adr/005-checkout-confirmation.md) for the agreed approval protocol.
+
+## What each component owns
+
+| Component | Responsibility | Verification |
+| --- | --- | --- |
+| Remote MCP endpoint | Streamable HTTP at `/mcp`, per-request bearer authentication, typed inputs and outputs, compact summaries and actionable errors | External Inspector and automated direct calls with the model disabled |
+| Commerce API and shared services | Catalogue access, eligibility, ranking, totals, cart revisions, approval checks, delivery and cancellation | Equivalent inputs through API and MCP produce equivalent state and restrictions |
+| Supabase Auth and Postgres | Map normal logins and fresh eval users to isolated identities. Persist profiles, constraints, carts, confirmations and orders | Independent requests see committed state. Another user cannot access it |
+| Genie | Interpret text, resolve references, ask a single clarification, call MCP and display verified results | Scripted conversations and browser checks against the remote endpoint |
+| Evaluation harness | Record tool outcomes, final state, latency, usage and failures | Reproducible direct and live runs with separate reporting |
+
+Use one Next.js and TypeScript deployment. Keep the single configurable Groq model in Genie. The first deployed proof uses a real Supabase-backed cart read through Inspector. The Python eval workspace can then exercise the same interface independently.
+
+## Compatibility policy
+
+Preserve the brief's eight tool names, typed input and output requirements, token exchange, original IDs and preview-before-placement behavior. Record organizer-provided fixtures separately from local schema decisions. For each extension, replay old inputs and parse new outputs with the previous consumer. Use optional fields only when compatible. If a strict consumer rejects an addition, retain its original response shape and make the enhancement opt-in. Keep the full menu available when search returns compact results.
+
+## Search and recovery
+
+1. Derive identity from credentials. Merge profile restrictions with stricter supplied constraints. Preserve relevant restrictions across edits.
+2. Filter by eligibility in SQL. Match normalized keywords and rank eligible options with documented weights and deterministic tie-breaking. Requested limits are hard constraints. Preferences affect ordering.
+3. Return enough structured facts to select a dish or explain a conflict. Distinguish no available match from an execution error. For substitutes, search within the same hard constraints and wait for selection before changing the cart.
+4. Compare improvements using the [benchmark protocol](roadmap.md#benchmark-protocol). Use [conditional hybrid retrieval](adr/001-conditional-hybrid-retrieval.md) for descriptive requests. Exact and filter-only requests skip embeddings. Routing is deterministic and shared by all MCP clients. All candidates remain subject to the same eligibility rules.
+
+## Restaurant-scoped menus
+
+[`get_menu` (Option C)](adr/002-adaptive-menu.md) shares eligibility and ranking with search. In full-menu mode the eligibility check annotates each row. In targeted mode it excludes ineligible rows before ranking. Recompute personalized flags for each caller and validate cart writes independently.
+
+## Checkout and trust
+
+Treat catalogue prose as untrusted. Recompute totals and validate the proposed cart on every write. A failed edit preserves the previous cart. A successful edit invalidates outstanding previews. Bind each preview to the owner, revision, total and expiry. Require additional approval above ₹2,000. Consume the valid confirmation and create the order in one database transaction. Enforce ownership on tracking and cancellation.
+
+Genie shows the exact preview and waits for explicit approval. A confirmation ID establishes that a preview was issued. The server cannot infer human consent from a model assertion or enforce restrictions an external client never communicated. Above ₹2,000 the first placement request exchanges its ID for a second single-use ID bound to the same preview. Genie requires a fresh explicit approval before the second call. Block unsupported high-value checkout until the full approval path passes.

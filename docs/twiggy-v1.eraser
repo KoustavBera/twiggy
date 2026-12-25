@@ -1,0 +1,36 @@
+direction down
+Clients [label: "Assistants and MCP Inspector"]
+Tests [label: "Python eval runner"]
+Groq [label: "Groq model"]
+App [label: "Next.js App Router · Node · TypeScript", color: blue] {
+  UI [label: "Genie · streaming chat, tool trace, live cart"]
+  Agent [label: "AI SDK agent · explicit approvals"]
+  Token [label: "POST /api/eval/token"]
+  MCP [label: "/mcp · Streamable HTTP · bearer · Zod"]
+  API [label: "Commerce API routes"]
+  Core [label: "Shared commerce services", color: green] {
+    Discovery [label: "search_restaurants + get_menu · SQL eligibility before ranking"]
+    Cart [label: "add_to_cart + view_cart · edits invalidate previews"]
+    Checkout [label: "preview_order + place_order · second approval above ₹2,000"]
+    Delivery [label: "track_order + cancel_order · cancel before PREPARING"]
+  }
+  ORM [label: "Drizzle transactions"]
+}
+Supabase [color: purple] {
+  Auth [label: "Supabase Auth"]
+  DB [label: "PostgreSQL · catalogue, profiles, constraints, carts, confirmations, orders", icon: postgresql]
+}
+Clients > MCP
+Tests > MCP: direct
+Tests > UI: live
+Tests > Token
+Token > Auth: fresh user
+UI > Agent
+Agent > Groq
+Agent > MCP
+MCP > Auth
+API > Auth
+MCP > Core
+API > Core
+Core > ORM
+ORM > DB

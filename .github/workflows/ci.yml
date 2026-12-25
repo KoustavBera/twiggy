@@ -1,0 +1,37 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    name: Validate scaffold, datasets & offline evals
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - name: Sync Python environment
+        run: uv sync --frozen
+
+      - name: Validate datasets
+        run: uv run python scripts/validate_data.py
+
+      - name: Syntax check Python modules
+        run: uv run python -m compileall -q evals scripts tests
+
+      - name: Run offline unit tests
+        run: uv run python -m unittest discover -s tests -p "test_*.py" -v
+
+      - name: Run dry-run evaluation check
+        run: uv run python evals/runner.py --mode dry-run

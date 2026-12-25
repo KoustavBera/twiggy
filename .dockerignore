@@ -1,0 +1,33 @@
+# Version control & local docs
+.git
+.gitignore
+.github
+docs
+AGENTS.md
+
+# Secrets & local env
+.env
+.env.*
+!.env.example
+
+# Dependencies & caches
+node_modules
+.venv
+__pycache__
+*.py[cod]
+.pytest_cache
+.ruff_cache
+.mypy_cache
+.next
+out
+dist
+
+# Evaluation artifacts & raw logs
+evals/results/*.json
+evals/results/*.jsonl
+*.log
+
+# OS & editor files
+.DS_Store
+.vscode
+.idea

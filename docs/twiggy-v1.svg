@@ -1,0 +1,100 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1320" height="940" viewBox="0 0 1320 940" font-family="DejaVu Sans, sans-serif">
+<title>Twiggy Genie v1 target architecture</title>
+<defs><marker id="arrow" markerWidth="7" markerHeight="7" refX="6" refY="3" orient="auto"><path d="M0 0L6 3L0 6Z" fill="#48647e"/></marker></defs>
+<rect x="0" y="0" width="1320" height="940" rx="14" fill="#f7fafc" stroke="none"/>
+<text x="36" y="53" font-size="34" font-weight="700" fill="#18324a">Twiggy Genie</text>
+<text x="1020" y="49" font-size="15" font-weight="700" fill="#426482">V1   /   TARGET ARCHITECTURE</text>
+<rect x="338" y="87" width="636" height="806" rx="14" fill="#e7f0fc" stroke="#94b6df"/>
+<text x="362" y="121" font-size="16" font-weight="700" fill="#275c99">ONE DEPLOYMENT    /    Next.js App Router · TypeScript · Node</text>
+<rect x="36" y="150" width="259" height="86" rx="14" fill="#ffffff" stroke="#b6cadd"/>
+<text x="52" y="179" font-size="17" font-weight="700" fill="#18324a">Python eval runner</text>
+<text x="52" y="204" font-size="14" font-weight="400" fill="#18324a">Live chat + direct MCP</text>
+<text x="52" y="225" font-size="14" font-weight="400" fill="#18324a">Fresh user per run</text>
+<rect x="36" y="301" width="259" height="86" rx="14" fill="#ffffff" stroke="#b6cadd"/>
+<text x="52" y="330" font-size="17" font-weight="700" fill="#18324a">Direct MCP clients</text>
+<text x="52" y="355" font-size="14" font-weight="400" fill="#18324a">Assistants, judges, Inspector</text>
+<text x="52" y="376" font-size="14" font-weight="400" fill="#18324a">No Genie model required</text>
+<rect x="363" y="150" width="250" height="86" rx="14" fill="#ffffff" stroke="#b6cadd"/>
+<text x="379" y="179" font-size="17" font-weight="700" fill="#18324a">Genie web app</text>
+<text x="379" y="204" font-size="14" font-weight="400" fill="#18324a">Streaming chat · tool trace</text>
+<text x="379" y="225" font-size="14" font-weight="400" fill="#18324a">Live cart and preview</text>
+<rect x="663" y="150" width="286" height="86" rx="14" fill="#ffffff" stroke="#b6cadd"/>
+<text x="679" y="179" font-size="17" font-weight="700" fill="#18324a">Genie agent</text>
+<text x="679" y="204" font-size="14" font-weight="400" fill="#18324a">Vercel AI SDK · clarification</text>
+<text x="679" y="225" font-size="14" font-weight="400" fill="#18324a">Collect explicit approvals</text>
+<rect x="1018" y="150" width="266" height="86" rx="14" fill="#f3eefc" stroke="#b6cadd"/>
+<text x="1034" y="179" font-size="17" font-weight="700" fill="#18324a">Groq</text>
+<text x="1034" y="204" font-size="14" font-weight="400" fill="#18324a">Configurable chat model</text>
+<text x="1034" y="225" font-size="14" font-weight="400" fill="#18324a">Genie only</text>
+<rect x="363" y="301" width="320" height="86" rx="14" fill="#ffffff" stroke="#b6cadd"/>
+<text x="379" y="330" font-size="17" font-weight="700" fill="#18324a">/mcp   ·   8 typed tools</text>
+<text x="379" y="355" font-size="14" font-weight="400" fill="#18324a">Streamable HTTP · Zod</text>
+<text x="379" y="376" font-size="14" font-weight="400" fill="#18324a">Bearer token on each call</text>
+<rect x="731" y="301" width="218" height="86" rx="14" fill="#ffffff" stroke="#b6cadd"/>
+<text x="747" y="330" font-size="17" font-weight="700" fill="#18324a">Commerce API</text>
+<text x="747" y="355" font-size="14" font-weight="400" fill="#18324a">Authenticated routes</text>
+<text x="747" y="376" font-size="14" font-weight="400" fill="#18324a">Same domain rules</text>
+<rect x="1018" y="301" width="266" height="86" rx="14" fill="#f3eefc" stroke="#b6cadd"/>
+<text x="1034" y="330" font-size="17" font-weight="700" fill="#18324a">Supabase Auth</text>
+<text x="1034" y="355" font-size="14" font-weight="400" fill="#18324a">Verify caller identity</text>
+<text x="1034" y="376" font-size="14" font-weight="400" fill="#18324a">Isolate user state</text>
+<rect x="1018" y="443" width="266" height="86" rx="14" fill="#e7f0fc" stroke="#b6cadd"/>
+<text x="1034" y="472" font-size="17" font-weight="700" fill="#18324a">POST /api/eval/token</text>
+<text x="1034" y="497" font-size="14" font-weight="400" fill="#18324a">Next.js route · evals only</text>
+<text x="1034" y="518" font-size="14" font-weight="400" fill="#18324a">Issue a fresh user token</text>
+<rect x="362" y="437" width="588" height="336" rx="14" fill="#d7f2eb" stroke="#72b9aa"/>
+<text x="381" y="468" font-size="16" font-weight="700" fill="#126656">SHARED COMMERCE SERVICES</text>
+<rect x="379" y="486" width="269" height="123" rx="14" fill="#ffffff" stroke="#b6cadd"/>
+<text x="395" y="515" font-size="17" font-weight="700" fill="#18324a">Discovery</text>
+<text x="395" y="540" font-size="14" font-weight="400" fill="#18324a">search_restaurants · get_menu</text>
+<text x="395" y="561" font-size="14" font-weight="400" fill="#18324a">SQL filters before ranking</text>
+<text x="395" y="582" font-size="14" font-weight="400" fill="#18324a">Vectors for descriptive queries</text>
+<rect x="662" y="486" width="271" height="123" rx="14" fill="#ffffff" stroke="#b6cadd"/>
+<text x="678" y="515" font-size="17" font-weight="700" fill="#18324a">Cart</text>
+<text x="678" y="540" font-size="14" font-weight="400" fill="#18324a">add_to_cart · view_cart</text>
+<text x="678" y="561" font-size="14" font-weight="400" fill="#18324a">Recheck prices and constraints</text>
+<text x="678" y="582" font-size="14" font-weight="400" fill="#18324a">Edits invalidate previews</text>
+<rect x="379" y="627" width="269" height="126" rx="14" fill="#ffffff" stroke="#b6cadd"/>
+<text x="395" y="656" font-size="17" font-weight="700" fill="#18324a">Checkout</text>
+<text x="395" y="681" font-size="14" font-weight="400" fill="#18324a">preview_order · place_order</text>
+<text x="395" y="702" font-size="14" font-weight="400" fill="#18324a">Second approval above ₹2,000</text>
+<text x="395" y="723" font-size="14" font-weight="400" fill="#18324a">Consume ID and place atomically</text>
+<rect x="662" y="627" width="271" height="126" rx="14" fill="#ffffff" stroke="#b6cadd"/>
+<text x="678" y="656" font-size="17" font-weight="700" fill="#18324a">Delivery</text>
+<text x="678" y="681" font-size="14" font-weight="400" fill="#18324a">track_order · cancel_order</text>
+<text x="678" y="702" font-size="14" font-weight="400" fill="#18324a">Prep + travel time for ETA</text>
+<text x="678" y="723" font-size="14" font-weight="400" fill="#18324a">Cancel only before PREPARING</text>
+<rect x="363" y="811" width="586" height="56" rx="14" fill="#183952" stroke="none"/>
+<text x="385" y="846" font-size="18" font-weight="700" fill="white">Drizzle ORM   /   transactional reads and writes</text>
+<rect x="1018" y="748" width="266" height="119" rx="14" fill="#f3eefc" stroke="#b6cadd"/>
+<text x="1034" y="777" font-size="17" font-weight="700" fill="#18324a">Supabase PostgreSQL</text>
+<text x="1034" y="802" font-size="14" font-weight="400" fill="#18324a">Catalogue · profiles</text>
+<text x="1034" y="823" font-size="14" font-weight="400" fill="#18324a">Active constraints · carts</text>
+<text x="1034" y="844" font-size="14" font-weight="400" fill="#18324a">Confirmations · orders</text>
+<path d="M295 185H363" fill="none" stroke="#48647e" stroke-width="2" marker-end="url(#arrow)"/>
+<path d="M613 192H663" fill="none" stroke="#48647e" stroke-width="2" marker-end="url(#arrow)"/>
+<path d="M949 192H1018" fill="none" stroke="#48647e" stroke-width="2" marker-end="url(#arrow)"/>
+<path d="M806 236V267H540V301" fill="none" stroke="#48647e" stroke-width="2" marker-end="url(#arrow)"/>
+<path d="M295 344H363" fill="none" stroke="#48647e" stroke-width="2" marker-end="url(#arrow)"/>
+<path d="M166 236V267H413V301" fill="none" stroke="#48647e" stroke-width="2" marker-end="url(#arrow)"/>
+<path d="M523 387V437" fill="none" stroke="#48647e" stroke-width="2" marker-end="url(#arrow)"/>
+<path d="M840 387V437" fill="none" stroke="#48647e" stroke-width="2" marker-end="url(#arrow)"/>
+<path d="M949 344H1018" fill="none" stroke="#48647e" stroke-width="2" marker-end="url(#arrow)"/>
+<path d="M683 321H707V284H1106V301" fill="none" stroke="#48647e" stroke-width="2" marker-end="url(#arrow)"/>
+<path d="M1150 443V387" fill="none" stroke="#48647e" stroke-width="2" marker-end="url(#arrow)"/>
+<path d="M656 773V811" fill="none" stroke="#48647e" stroke-width="2" marker-end="url(#arrow)"/>
+<path d="M949 839H1018" fill="none" stroke="#48647e" stroke-width="2" marker-end="url(#arrow)"/>
+<text x="40" y="475" font-size="15" font-weight="700" fill="#126656">CHECKOUT RULES</text>
+<text x="40" y="509" font-size="15" font-weight="400" fill="#18324a">Bind the preview to the user,</text>
+<text x="40" y="533" font-size="15" font-weight="400" fill="#18324a">cart revision, total and expiry.</text>
+<text x="40" y="557" font-size="15" font-weight="400" fill="#18324a"></text>
+<text x="40" y="581" font-size="15" font-weight="400" fill="#18324a">Above ₹2,000 the first call</text>
+<text x="40" y="605" font-size="15" font-weight="400" fill="#18324a">returns a second ID for the</text>
+<text x="40" y="629" font-size="15" font-weight="400" fill="#18324a">same preview. Genie asks</text>
+<text x="40" y="653" font-size="15" font-weight="400" fill="#18324a">again before placing the order.</text>
+<text x="40" y="752" font-size="15" font-weight="700" fill="#275c99">EVALUATION</text>
+<text x="40" y="786" font-size="15" font-weight="400" fill="#18324a">The runner calls the token</text>
+<text x="40" y="809" font-size="15" font-weight="400" fill="#18324a">route before each case.</text>
+<text x="40" y="832" font-size="15" font-weight="400" fill="#18324a">Report direct and live results</text>
+<text x="40" y="855" font-size="15" font-weight="400" fill="#18324a">separately.</text>
+</svg>

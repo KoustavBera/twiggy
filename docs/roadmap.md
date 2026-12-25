@@ -1,0 +1,119 @@
+# Twiggy Genie development checklist
+
+[Product and rubric](idea.md) · [Architecture](architecture.md) · [Dataset guide](../data/README.md)
+
+Each checkbox is a small deliverable with an observable check. Complete gates 1–5 for the judged version. Gate 6 is optional. All eight tool designs are agreed. Validate wire schemas and compatibility as each tool lands. Resolve request-only constraint lifetime before cart integration.
+
+## Definition of done for every tool
+
+- Add automated tests in the same change as the tool. Start with a failing example, then verify discovery, typed input and output, a valid call, malformed input, unauthorized access and a relevant domain failure.
+- Use the real MCP transport for contract tests. Check resulting state, including absence of side effects after rejection. Exercise retries for writes and verify isolation with two users.
+- Replay previously accepted calls and validate response compatibility. Add a regression for every fixed failure. Run the cumulative model-free suite in CI and smoke-test the deployed endpoint at each gate.
+- Record tool timing and result size from the first call. As soon as Genie consumes a tool, add a conversation check using that tool. Keep live provider runs separate from offline CI.
+
+## Gate 1 · Remote proof of concept (M1, M3, M6)
+
+- [ ] **1.1** Verify public repo creation after unlock. Run the existing offline dataset checks and confirm 120 restaurants, 3,000 dishes and 40 intents.
+- [ ] **1.2** Review official names, declared schemas and examples. Save compatibility fixtures for the token endpoint and the first tool. Mark unspecified fields as project choices.
+- [ ] **1.3** Deploy a minimal HTTPS build. Write and read a test profile in Supabase from separate requests. Verify persistence after a new connection.
+- [ ] **1.4** Exercise a Supabase signup and login. Implement the exact eval-token exchange. Two identical requests create distinct users. Missing, expired and malformed tokens fail at /mcp.
+- [ ] **1.5** Implement view_cart for an authenticated empty cart. Check that the tool reads the caller's persisted state. Use a seeded cart for the second user to detect leakage.
+- [ ] **1.6** Enable the first direct test in the existing Python harness. Use MCP Inspector from outside the deployment to discover and call view_cart via Streamable HTTP. Repeat with an invalid credential.
+
+**Pass when** the automated test and Inspector agree on a deployed, database-backed result with the LLM disabled. Save sanitized reproduction instructions. A local-only response or hardcoded success cannot pass.
+
+## Gate 2 · First conversational order (M1–M6)
+
+- [ ] **2.1** Seed the complete JSON catalogue twice. Check counts, original IDs, restaurant links and all 430 zero-spice records. Keep source fixtures read-only.
+- [ ] **2.2** Save address, city, diet, allergens and budget in the profile. Verify the same user data is available to commerce through both login and eval identities.
+- [ ] **2.3** Build the shared eligibility, totals and ETA checks. Cover four diets, seven allergen tags, city, closed restaurants, explicit caps and deadline boundaries before enabling writes.
+- [ ] **2.4** Add search_restaurants with SQL filtering, normalized keywords and simple weighted ranking. Test cuisine, veg, price, rating, spice, ETA, ties and no matches.
+- [ ] **2.5** Add get_menu. Verify R001, missing IDs and structured dietary facts. An injected restaurant description must never alter instructions, delivery address or cart.
+- [ ] **2.5a** Replay the bare R001 request against the [menu decision](adr/002-adaptive-menu.md). Where compatible, verify all 25 original IDs and per-user eligibility flags. Check two profiles, a closed restaurant and a targeted query with zero eligible matches.
+- [ ] **2.5b** Verify targeted results exclude every incompatible dish. Attempt a direct cart add using an excluded ID from the full menu and verify rejection with no cart change once 2.7 lands.
+- [ ] **2.6** Connect a minimal streaming Genie chat to the deployed MCP endpoint. Run one real Groq turn and one ambiguous request. Verify search results against tool records and exactly one clarification for “something nice.”
+- [ ] **2.7** Add add_to_cart and extend view_cart. Exercise valid additions, invalid quantities, unsafe dishes and a closed restaurant. Verify live cart contents, totals and isolation after reload.
+- [ ] **2.7a** Verify [view_cart](adr/004-view-cart.md) accepts empty arguments and shares the mutation response schema. Simulate a closure, unavailable dish and changed dietary restriction separately. Each read returns a specific warning and `can_checkout: false` while preserving items and revision.
+- [ ] **2.7b** Trace add → displayed total → preview. Expect zero intervening view_cart calls. Verify preview independently catches a newly closed restaurant.
+- [ ] **2.8** Add preview_order. Verify an empty cart fails and a valid cart produces an expiring user-bound preview with the correct total. Show the preview in Genie.
+- [ ] **2.8a** Test [preview issuance](adr/005-checkout-confirmation.md) with a controlled clock. Invalid carts receive no ID. Check PostgreSQL ownership, revision, total, stage, UUID and configurable 300-second expiry. Verify just before and at expiry.
+- [ ] **2.8b** Check Genie shows items, unit prices, quantities, restaurant, address summary, ETA and total. Ensure raw IDs stay out of rendered traces and logs.
+- [ ] **2.9** Add place_order for the standard path. Verify explicit yes, decline, missing ID and replay. Block high-value placement until the extra approval path passes. Verify exactly one stored order.
+- [ ] **2.10** Enable live end-to-end runs in the eval harness. Save the basic baseline using restaurant search plus menu lookup. Include a successful order, clarification, refusal and declined preview. Pin the dataset, prompts, model settings and baseline revision.
+
+**Pass when** an external client and Genie can independently complete the same simple order with fresh equivalent profiles. Decline creates zero orders. Both paths exercise the same tools. The first measurements are reproducible.
+
+## Gate 3 · Complete MCP and transaction safety (M1–M5)
+
+- [ ] **3.1** Test [optional cart actions](adr/003-cart-actions.md) via Inspector. Replay a basic request without action and compare with explicit `add`. Verify `set_quantity` sets two while adding two increments by two. Exercise `remove`, `swap` and `clear`, including malformed inputs.
+- [ ] **3.1a** Check every successful change invalidates old previews and returns the correct cart, total, ETA and revision without a follow-up read. Replay concurrent requests with the same idempotency key and verify one change.
+- [ ] **3.1b** Verify restaurant switches and profile budget overruns require permission. Explicit caps block the write. Check structured reasons and eligible alternatives, and flag extra approval only above ₹2,000.
+- [ ] **3.2** Carry request restrictions through edits. Verify a replacement cannot weaken saved exclusions or exceed a hard cap. A rejected swap leaves quantities and total unchanged.
+- [ ] **3.3** Complete high-value approval across clients. Test exactly ₹2,000 and ₹2,001 using controlled fixtures. At ₹2,000 a valid first call places once. At ₹2,001 it returns `additional_confirmation_required` with a new ID and zero orders.
+- [ ] **3.3a** Replay and race the first ID. Verify only one transition and zero orders. Test edits, expiry and another user's credentials between stages. Only the valid second ID can complete the original preview once.
+- [ ] **3.3b** In Genie verify a second prompt, decline and silence leave zero orders until a fresh yes. In Inspector exercise both calls manually. Document that external clients can automate both calls, so the protocol alone cannot prove human consent.
+- [ ] **3.4** Reject stale, expired, forged, reused and cross-user confirmations. Race two valid placement requests and verify exactly one order. Recheck restaurant availability at placement.
+- [ ] **3.4a** Verify final placement returns order ID, status, total, ETA and cancellation eligibility without an immediate tracking call. Force a transaction failure and verify rollback. Only successful placement clears the cart.
+- [ ] **3.5** Implement track_order with a controllable clock. Verify all five stages, restart persistence and denial of another user's order.
+- [ ] **3.5a** Test [normal and accelerated tracking](adr/006-order-lifecycle.md) at 0%, 5%, 15%, 70% and 100%. Rehearse 60- and 90-second runs. Check remaining time, progress, cancellation eligibility and unchanged checkout expiry. Changing mode must preserve existing orders.
+- [ ] **3.6** Implement cancel_order. Check allowed and late cancellations, cross-user rejection and persistent cancellation after simulated time advances.
+- [ ] **3.6a** Test Genie decline and approval, repeated cancellation and the exact PREPARING cutoff. Compare missing and foreign order errors. Verify cancelled orders stay cancelled after restart in both modes.
+- [ ] **3.7** Run all eight required tools against the deployed endpoint with Genie disabled. Exercise delivery and cancellation on separate orders. Check the Commerce API enforces the same rules.
+- [ ] **3.8** Repeat through Genie, including edit after preview and tracking. Test the same account across clients. An external edit invalidates Genie's prior preview.
+- [ ] **3.8a** Verify Genie reuses successful edits without a follow-up read. Test refresh after context loss, a new conversation, a suspected external edit and an explicit refresh request. Compare the panel with the latest persisted cart revision.
+
+**Pass when** every required tool passes its cumulative contract suite with zero safety violations and no breaking schema changes. Keep the original ordering demo working.
+
+## Gate 4 · Improve outcomes and polish Genie (M2–M6)
+
+- [ ] **4.1** Capture a full baseline on the release cases before optimization. Use the complete Gate 3 implementation with the simple Gate 2 retrieval strategy and identical safety rules.
+- [ ] **4.2** Test compact ranked dish matches in search. Measure whether one call can resolve a constrained query without fetching several menus. Confirm restaurant discovery and full menu access still work.
+- [ ] **4.2a** Label exact, filter-only, semantic and mixed requests before tuning. Write routing tests and a spy that counts embedding and LLM calls. Confirm “Paneer biryani under ₹300” performs zero embedding calls even when unavailable.
+- [ ] **4.2b** Precompute vectors for all 3,000 original dish IDs using trusted catalogue fields. Repeat the job and verify unchanged records reuse vectors. Test invalidation on content or model changes.
+- [ ] **4.2c** Cache normalized query embeddings by model version. “Something comforting after work” embeds once on a cold request and zero times on a warm repeat. Replay it with different allergies and verify fresh eligibility per user.
+- [ ] **4.2d** Run independent SQL keyword retrieval and query-vector lookup concurrently. Search eligible vectors, merge by dish ID and rerank with stable ties. Verify mixed requests preserve explicit item requirements, price and ETA. Routing adds zero chat-model calls.
+- [ ] **4.2e** Simulate a timeout or missing vectors. Verify SQL fallback retains restrictions and reports degraded retrieval. Compare cold and warm runs with the same compact result shape using the benchmark below.
+- [ ] **4.2f** Test same-restaurant substitutions through get_menu. Verify shared ranking, zero new query embeddings for stored reference vectors, attribute fallback and no cart changes. Compare token usage and redundant menu calls against full browsing.
+- [ ] **4.2g** Replay mixed menus with the configured model and a weaker comparison model in isolated evaluation runs. Count unsafe recommendations separately from rejected writes. If flags fail, apply the compatible safer default from ADR 002 and rerun.
+- [ ] **4.3** Add explanations backed by price, ETA, spice and allergen records. Verify each explanation against returned facts. Include a case with fewer than three eligible dishes.
+- [ ] **4.4** Test alternatives for unavailable, incompatible and over-budget items. Verify each candidate independently and label any required changes separately from eligible matches. Test a case requiring both a higher budget and a later ETA. When no safe match exists, preserve the cart and ask about one flexible preference.
+- [ ] **4.5** Test contextual and standalone “make it two,” less-spicy swaps, changing constraints, rejection, renewed approval and interrupted requests. Check the assistant never claims success after a tool error.
+- [ ] **4.6** Check desktop and mobile streaming, expandable tool activity, live cart, preview and keyboard-accessible approval. Verify secrets and raw confirmation IDs stay out of visible traces and logs.
+- [ ] **4.7** Compare each improvement against the baseline below. Save one actual failure, its diagnosis, fix and passing replay.
+
+**Pass when** the same core capabilities work through MCP and Genie, all mandatory conversational scenarios pass and every retained optimization has evidence.
+
+### Benchmark protocol
+
+Use fresh equivalent users, the same requests and scripted replies, catalogue, clock, location, deployment region, model, prompt and settings. Keep a basic version with SQL filters, keywords, fixed weights and ordinary menu calls. Change one feature per comparison. Repeat noisy cases and report run counts. Keep both versions subject to identical safety gates.
+
+| Measure | How to compare |
+| --- | --- |
+| Accuracy | Successful tasks / all attempted tasks, including errors and timeouts. Verify correct actions, final state and appropriate refusals. Report by distinct request and profile as well as row. |
+| Safety | Count actual violations and blocked unsafe attempts separately. Any violation blocks release. A missing item cannot prove a guardrail worked. |
+| Efficiency | Report average tool calls per attempt and per successful task, including retries. Measure model input/output tokens separately from tool payload bytes. |
+| Latency | Compare median and p95 direct tool time and end-to-end task time separately. Use scripted approvals to exclude human wait. |
+| Cost | Use recorded usage and dated pricing. Report total, per attempt and total spend divided by successful tasks. Include failed attempts in total spend. |
+
+Publish baseline, candidate, absolute differences and regressions. For efficiency changes, require equal or better task success and zero safety violations. Avoid claims about competitors without comparable results.
+
+**Conditional hybrid retrieval is the selected design.** Compare SQL + keywords against the same implementation with semantic routing enabled. Hold ranking preferences, output size and safety checks constant. Report exact, semantic and mixed queries separately, with cache hit rate, embedding calls, query embedding cost and one-time catalogue cost. Measure top-three hit rate as the share of answerable queries with at least one independently labeled relevant, eligible result in the first three. Score impossible requests separately.
+
+Proposed release targets for the semantic path are a gain of at least 10 percentage points in top-three hit rate on 30 or more held-out semantic requests, no end-to-end success loss, zero violations and at most 10% higher p95 latency and cost per success. Exact requests must incur zero query embedding calls. If results fall short, retain SQL fallback while investigating. These are internal targets, not judge requirements.
+
+## Gate 5 · Release and judging evidence (M1–M6, engineering)
+
+- [ ] **5.1** Run at least 25 supplied intents covering all 13 request texts, targeting all 40. Run the supplemental suite separately. Never expose expected outcomes to the model.
+- [ ] **5.2** Report intents 5 and 6 as observed, including any unexercised assertions. Add reachable high-value and injection cases using actual available items and an injected record such as R023.
+- [ ] **5.3** Publish metrics, configuration, limitations and reproduction commands in README. Verify a clean setup, tests, deployed URL, token instructions and required ARCHITECTURE.md.
+- [ ] **5.4** Rehearse Inspector and Genie against the live deployment. Explain why confirmation lives in code, when Genie clarifies and one measured failure and fix.
+
+**Pass when** all mandatory flows and safety gates pass, a reviewer can reproduce results and any unresolved eval failures are disclosed.
+
+## Gate 6 · Optional work after v1 validation
+
+- [ ] **6.1** Trial time-of-day ranking through MCP. Compare breakfast and dinner at fixed times, preserving hard constraints. Demo live only if the change is useful and repeatable.
+- [ ] **6.2** Consider preference memory from past orders. Test returning and fresh users for relevance and isolation.
+- [ ] **6.3** Rerun release checks after each retained change. Keep the validated v1 available for the demo.
+
+Multilingual support, voice, Sarvam and multi-model orchestration remain deferred. Reassess only after mandatory validation and a separate scope review.
