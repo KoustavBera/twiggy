@@ -1,4 +1,4 @@
-# Twiggy Genie · MCP-first v1
+# Twiggy Genie · MCP-first 
 
 An authenticated **MCP-first** food ordering platform where any compatible assistant (or the built-in **Genie** client) can discover restaurants, verify menus, edit carts, preview orders, obtain explicit approval, place orders, and track or cancel deliveries.
 
@@ -18,7 +18,6 @@ See [docs/architecture.md](docs/architecture.md), [AGENTS.md](AGENTS.md), and [d
 
 ## Quickstart for Judges
 
-Prerequisites: **Make**, **uv** (Python ≥ 3.12), **Node.js ≥ 22**, and **Docker** (for local Postgres).
 
 ```bash
 # 1. Bootstrap environment & Python eval tooling
@@ -35,7 +34,7 @@ make eval-dry
 make ci
 ```
 
-Once the app and database are implemented (Gates 1–4):
+Once the app and database are implemented:
 
 ```bash
 make db-up          # Start local Postgres via Compose
