@@ -1,12 +1,6 @@
 # Twiggy Genie · MCP-first v1
 
-India AI Open · Round 2 · AI Engineer (Build).
-
 An authenticated **MCP-first** food ordering platform where any compatible assistant (or the built-in **Genie** client) can discover restaurants, verify menus, edit carts, preview orders, obtain explicit approval, place orders, and track or cancel deliveries.
-
-The **commerce engine owns the facts** (eligibility, allergens, pricing, checkout state, authorization). **Genie owns the conversation** (intent interpretation, reference resolution, tool selection, readable explanations).
-
-> **Status:** Scaffold & architecture baseline ready. Application implementation has not started yet — see [docs/roadmap.md](docs/roadmap.md) for release gates 1–6.
 
 ---
 
