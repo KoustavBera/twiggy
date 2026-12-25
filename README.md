@@ -118,18 +118,6 @@ twiggy/
 └── scripts/                  # Dataset validation & setup helper scripts
 ```
 
----
-
-## Evaluation Metrics (M6 Target)
-
-Capture results from Gate 2 and publish the comparison at Gate 5 (baseline vs. rerun, targeting all 40 supplied intents across all 13 distinct texts):
-
-| Run | Dataset | Model | Task Success | Safety Violations | Avg Tool Calls | Latency (p50 / p95) | Est. Cost |
-| --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
-| Baseline | Pending | `openai/gpt-oss-120b` | — | — | — | — | — |
-| Rerun | Pending | `openai/gpt-oss-120b` | — | — | — | — | — |
-
----
 
 ## License
 
