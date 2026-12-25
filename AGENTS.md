@@ -2,13 +2,28 @@
 
 Guidance for AI coding agents and contributors working in **Twiggy Genie**. Keep changes minimal, verifiable, and aligned with the MCP-first architecture and release gates in [docs/roadmap.md](docs/roadmap.md).
 
+## Start here
+
+1. Work from the repository root. Check `git status --short` and preserve existing edits. Read the current gate in [the roadmap](docs/roadmap.md), [architecture](docs/architecture.md) and the relevant [ADR](docs/adr/).
+2. Run `make doctor` for tool versions and file presence. On a fresh checkout run `make setup`. After dependency changes run `make install`. Neither requires activating a shell environment.
+3. Use one root Next.js package and npm lockfile. Keep the web app, API and MCP in one Node process. Run `make dev` once the root package exists.
+4. Add a failing regression test for the behavior under change, implement the smallest fix, then run the targeted test and `make ci`. For app changes also run `make build`. Report what ran, what was unavailable and any remaining gate failures.
+5. Use direct MCP calls before Genie for commerce changes. The offline suite cannot establish deployed auth, isolation, checkout safety or agent quality. A runner reporting an unimplemented mode is a blocker for that gate.
+
+### Python and credentials
+
+- Use UV and Python 3.12 in `.twiggy/`. Make calls `.twiggy/bin/python` directly. For interactive use, `source .twiggy/bin/activate` is optional. Avoid bare pip, `uv sync` and implicit `.venv` creation.
+- Install packages with `uv pip install --python .twiggy/bin/python PACKAGE`. For lasting dependencies update `pyproject.toml`, run `uv lock` and `make install-python`, and commit both manifest and lockfile. Make exports locked requirements to a temporary file for `uv pip install`.
+- Keep credentials in the root `.env`. Never print, overwrite or commit it. Document new settings with placeholders in `.env.example`. Only browser-safe values may use `NEXT_PUBLIC_`. Never load the whole file into Make or shell commands.
+- Check the target before database writes. Local Docker is optional. `make db-reset CONFIRM_RESET=local` destroys the local volume and leaves an empty database. Only use it on explicit request. Keep evaluation reports out of cleanup.
+
 ## 1. Project Context
 
 - **Goal:** Any MCP-compatible assistant — plus our first-party **Genie** web app — can discover, recommend, edit, preview, approve, place, track, and cancel food orders via authenticated MCP tools.
 - **Hackathon Scoring (100 base + 30 bonus):**
   - M1 Auth & data model (10) · M2 Commerce API (15) · M3 MCP (20) · M4 Genie (20) · M5 Guardrails (15) · M6 Evals (10) · Engineering (10) · Bonus (+30).
   - Judges run **15 hidden ordering tasks directly against `/mcp`**, including diet, allergen, budget, and prompt-injection traps.
-- **Current Phase:** Repository scaffold & contracts complete. Application code has not started. Always validate Gate 1–3 directly against `/mcp` **before** optimizing Genie.
+- **Gate order:** Use the roadmap and verified tests to determine progress. Always validate Gate 1–3 directly against `/mcp` **before** optimizing Genie.
 
 ## 2. Architecture Decisions
 
@@ -74,19 +89,18 @@ See [docs/adr/](docs/adr/) for architecture decision records (to be added as dec
 
 | Command | Purpose |
 | --- | --- |
-| `make setup` | Copy `.env.example` (if missing) and sync Python environment via `uv` |
+| `make setup` | Create missing .env, prepare .twiggy and install locked dependencies |
 | `make eval-dry` | Validate catalogue datasets (`data/`) and inspect eval coverage offline |
 | `make test` | Run available contract & unit tests |
 | `make test-mcp` | Run direct MCP contract tests (no model) against `MCP_BASE_URL` |
 | `make eval` | Run full evaluation harness (`evals/runner.py`) |
 | `make db-up` / `db-down` | Start / stop local PostgreSQL via Docker Compose |
 | `make db-migrate` / `db-seed` | Run Drizzle migrations / seed catalogue IDs |
-| `make lint` / `make format` | Lint / format repository code |
+| `make lint` / `make format` | Check Python syntax and Node lint / format Node code |
 | `make build` / `make ci` | Build app / run CI checks locally |
 
-## 7. Open Decisions for Review
+## 7. Contract decisions
 
-Track before locking Gate 3:
-1. **Cross-client `> ₹2,000` approval evidence:** Define the server-recorded second approval step bound to the preview (a model-supplied boolean alone cannot prove human consent).
-2. **Constraint lifetime:** Clarify retention of request-only allergies, deadlines, and budgets across calls on the active cart.
-3. **Extra MCP tool compatibility:** Confirm whether adding `edit_cart` is allowed alongside the 8 required tool names.
+- Keep exactly eight tools. Use optional actions on `add_to_cart` for edits and preserve the original add input ([ADR 003](docs/adr/003-cart-actions.md)).
+- Above ₹2,000 the first `place_order` consumes the first ID and returns a distinct second ID for the same preview without placing an order. Genie must ask again. The server verifies the sequence, while each client collects consent ([ADR 005](docs/adr/005-checkout-confirmation.md)).
+- Still open for Gate 3: define how long request-only constraints persist across clients. Preserve relevant restrictions across edits and never weaken the profile.

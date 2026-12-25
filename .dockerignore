@@ -31,3 +31,6 @@ evals/results/*.jsonl
 .DS_Store
 .vscode
 .idea
+
+.twiggy/
+.uv-cache/
