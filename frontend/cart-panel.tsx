@@ -6,53 +6,29 @@ import type {
   CartSnapshot,
 } from "../backend/contracts/cart";
 import { cartSnapshotSchema } from "../backend/contracts/gate1";
+import {
+  placedOrderSchema,
+  type PlacedOrder,
+} from "../backend/contracts/order";
 
-class CartRequestError extends Error {
-  constructor(
-    message: string,
-    readonly code?: string,
-  ) {
-    super(message);
-  }
-}
+import {
+  orderPreviewDisplaySchema,
+  orderPreviewSchema,
+  type OrderPreviewDisplay,
+} from "../backend/contracts/preview";
+import { callCartTool, CartRequestError, cartTotalText } from "./cart-mcp";
+import { OrderPreviewDetails } from "./order-preview";
 
-async function callCart(
-  token: string,
-  name: "view_cart" | "add_to_cart",
-  args: AddToCartArguments | Record<string, never>,
-) {
-  const response = await fetch("/mcp", {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${token}`,
-      Accept: "application/json, text/event-stream",
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({
-      jsonrpc: "2.0",
-      id: 1,
-      method: "tools/call",
-      params: { name, arguments: args },
-    }),
-    signal: AbortSignal.timeout(15_000),
-  });
-  if (!response.ok)
-    throw new CartRequestError("Could not reach your cart. Try again.");
-  const { result } = await response.json();
-  if (result?.isError) {
-    const details = result._meta?.["twiggy/cart_error"];
-    throw new CartRequestError(
-      typeof details?.message === "string"
-        ? details.message
-        : "Could not update your cart.",
-      typeof details?.code === "string" ? details.code : undefined,
-    );
-  }
-  return cartSnapshotSchema.parse(result?.structuredContent);
-}
+type CartAction =
+  | { name: "view_cart" | "preview_order"; args: Record<string, never> }
+  | { name: "add_to_cart"; args: AddToCartArguments }
+  | { name: "place_order"; args: { confirmation_id: string } };
 
 export function useCartPanel(token: string | null) {
   const [cart, setCart] = useState<CartSnapshot>();
+  const [preview, setPreview] = useState<OrderPreviewDisplay>();
+  const [receipt, setReceipt] = useState<PlacedOrder>();
+  const confirmation = useRef<string | null>(null);
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
@@ -64,14 +40,17 @@ export function useCartPanel(token: string | null) {
 
   function reset() {
     pending.current = null;
+    confirmation.current = null;
+    setReceipt(undefined);
     setCart(undefined);
+    setPreview(undefined);
     setOpen(false);
     setBusy(false);
     setNotice("");
     setFollowUp(undefined);
   }
 
-  async function run(args?: AddToCartArguments) {
+  async function run(action: CartAction) {
     if (!token || pending.current) return;
     const operation = Symbol();
     pending.current = operation;
@@ -79,13 +58,24 @@ export function useCartPanel(token: string | null) {
     setBusy(true);
     setNotice("");
     setFollowUp(undefined);
+    setPreview(undefined);
+    setReceipt(undefined);
+    confirmation.current = null;
+    const args = action.name === "add_to_cart" ? action.args : undefined;
     try {
-      const result = await callCart(
-        token,
-        args ? "add_to_cart" : "view_cart",
-        args ?? {},
-      );
-      if (pending.current === operation) setCart(result);
+      const result = await callCartTool(token, action.name, action.args);
+      if (pending.current !== operation) return;
+      if (action.name === "preview_order") {
+        const reviewed = orderPreviewSchema.parse(result);
+        if (!reviewed.double_confirmation_required)
+          confirmation.current = reviewed.confirmation_id;
+        setPreview(orderPreviewDisplaySchema.strip().parse(reviewed));
+      } else if (action.name === "place_order") {
+        setReceipt(placedOrderSchema.parse(result));
+        setCart(undefined);
+      } else {
+        setCart(cartSnapshotSchema.parse(result));
+      }
     } catch (error) {
       if (pending.current !== operation) return;
       if (error instanceof CartRequestError) {
@@ -104,7 +94,11 @@ export function useCartPanel(token: string | null) {
           setFollowUp({ label: "Retry add", args });
         }
       } else {
-        setNotice("Could not confirm the cart result.");
+        setNotice(
+          action.name === "place_order"
+            ? "Could not confirm whether the order was placed."
+            : "Could not confirm the cart result.",
+        );
         if (args) setFollowUp({ label: "Retry add", args });
       }
     } finally {
@@ -115,23 +109,49 @@ export function useCartPanel(token: string | null) {
     }
   }
 
+  function clearApproval() {
+    confirmation.current = null;
+    setPreview(undefined);
+  }
+
   return {
     cart,
+    preview,
+    receipt,
     open,
     busy,
     notice,
     reset,
     followUp,
-    close: () => setOpen(false),
-    refresh: () => void run(),
+    close: () => {
+      clearApproval();
+      setOpen(false);
+    },
+    refresh: () => void run({ name: "view_cart", args: {} }),
+    previewOrder: () => void run({ name: "preview_order", args: {} }),
+    approveOrder: () => {
+      if (confirmation.current) {
+        void run({
+          name: "place_order",
+          args: { confirmation_id: confirmation.current },
+        });
+      }
+    },
+    declineOrder: () => {
+      clearApproval();
+      setNotice("Order declined. Your cart is unchanged.");
+    },
     add: (dishId: string) =>
       void run({
-        dish_id: dishId,
-        quantity: 1,
-        idempotency_key: crypto.randomUUID(),
+        name: "add_to_cart",
+        args: {
+          dish_id: dishId,
+          quantity: 1,
+          idempotency_key: crypto.randomUUID(),
+        },
       }),
     confirm: () => {
-      if (followUp) void run(followUp.args);
+      if (followUp) void run({ name: "add_to_cart", args: followUp.args });
     },
   };
 }
@@ -165,7 +185,19 @@ export function CartPanel({
       <div aria-live="polite" aria-busy={panel.busy}>
         {panel.busy && <p>Updating cart…</p>}
         {panel.notice && <p role="alert">{panel.notice}</p>}
-        {cart &&
+        {panel.preview && <OrderPreviewDetails preview={panel.preview} />}
+        {panel.receipt && (
+          <section aria-label="Order receipt">
+            <h3>Order placed</h3>
+            <p>Order {panel.receipt.order_id}</p>
+            <p>
+              {cartTotalText(panel.receipt.total)} · {panel.receipt.eta_minutes}{" "}
+              min
+            </p>
+          </section>
+        )}
+        {!panel.preview &&
+          cart &&
           (cart.items.length ? (
             <>
               <h3>{cart.restaurant?.name}</h3>
@@ -184,9 +216,8 @@ export function CartPanel({
                   {cart.warnings.some(
                     (warning) => warning.code === "dish_unavailable",
                   )
-                    ? "Last quoted total"
-                    : "Total"}{" "}
-                  ₹{cart.total}
+                    ? `Last quoted total ₹${cart.total}`
+                    : cartTotalText(cart.total)}
                 </strong>
                 {cart.eta_minutes !== null && ` · ${cart.eta_minutes} min`}
               </p>
@@ -208,6 +239,34 @@ export function CartPanel({
         >
           Refresh cart
         </button>
+        {!!cart?.items.length && (
+          <button
+            className="btn-ghost"
+            disabled={panel.busy}
+            onClick={panel.previewOrder}
+          >
+            {panel.preview ? "Refresh preview" : "Preview order"}
+          </button>
+        )}
+        {panel.preview && (
+          <button
+            className="btn-ghost"
+            disabled={panel.busy}
+            onClick={panel.declineOrder}
+          >
+            Decline
+          </button>
+        )}
+        {panel.preview && !panel.preview.double_confirmation_required && (
+          <button
+            type="button"
+            className="btn-ghost"
+            disabled={panel.busy}
+            onClick={panel.approveOrder}
+          >
+            Place order · ₹{panel.preview.total}
+          </button>
+        )}
         {panel.followUp && (
           <button
             className="btn-ghost"

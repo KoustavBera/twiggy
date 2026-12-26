@@ -12,11 +12,13 @@ import {
   storedOrderingProfileSchema,
   type OrderingProfile,
 } from "../contracts/profile";
+import { activePreviewsAt } from "./confirmation";
 import { openDatabase } from "../db/client";
 import {
   cartAddRequests,
   carts,
   dishes,
+  orderPreviews,
   profiles,
   restaurants,
 } from "../db/schema";
@@ -28,11 +30,21 @@ import {
   summarizeCart,
 } from "./checks";
 
-type Transaction = Parameters<
+export type CartTransaction = Parameters<
   Parameters<ReturnType<typeof openDatabase>["db"]["transaction"]>[0]
 >[0];
 
 const warningMessages = {
+  cart_empty: "Add an item before previewing your order.",
+  confirmation_invalid:
+    "That confirmation is invalid. Preview your current cart first.",
+  confirmation_used: "That confirmation was already used.",
+  confirmation_expired: "That confirmation expired. Request a new preview.",
+  confirmation_changed:
+    "The order details changed. Review a fresh preview before approving.",
+  high_value_checkout_unavailable:
+    "Orders above ₹2,000 require a second approval. Checkout for this total is unavailable.",
+
   restaurant_closed: "This restaurant is closed.",
   dish_unavailable: "An item is no longer available.",
   city_mismatch: "The restaurant is outside your profile city.",
@@ -56,7 +68,7 @@ export class CartError extends Error {
   }
 }
 
-async function cartProfile(tx: Transaction, userId: string, lock = false) {
+async function cartProfile(tx: CartTransaction, userId: string, lock = false) {
   const query = tx
     .select({ preferences: profiles.preferences })
     .from(profiles)
@@ -110,7 +122,7 @@ function nextConstraints(
 }
 
 async function catalogueLines(
-  tx: Transaction,
+  tx: CartTransaction,
   ids: string[],
   constraints: ReturnType<typeof resolveOrderingConstraints>,
   lock: boolean,
@@ -197,6 +209,53 @@ function evaluateCart(
     })),
     can_checkout: warnings.size === 0 && items.length > 0,
   });
+}
+
+function requireCheckoutReady(cart: CartSnapshot) {
+  const blocker = cart.warnings[0];
+  if (blocker)
+    throw new CartError(blocker.code as keyof typeof warningMessages);
+  if (!cart.can_checkout) throw new CartError("cart_empty");
+}
+
+export async function lockCartRow(tx: CartTransaction, userId: string) {
+  const [row] = await tx
+    .select()
+    .from(carts)
+    .where(eq(carts.userId, userId))
+    .for("update");
+  return row;
+}
+
+export async function recheckCartForCheckout(
+  tx: CartTransaction,
+  userId: string,
+  row: Awaited<ReturnType<typeof lockCartRow>>,
+) {
+  const snapshot = cartSnapshotSchema.parse(row?.snapshot ?? emptyCart);
+  if (!row || !snapshot.items.length) throw new CartError("cart_empty");
+  const profile = await cartProfile(tx, userId, true);
+  const constraints = effectiveConstraints(profile, row.constraints);
+  const lines = await catalogueLines(
+    tx,
+    snapshot.items.map((item) => item.dish_id),
+    constraints,
+    true,
+  );
+  const cart = evaluateCart(snapshot, lines, constraints, row.approvedTotal);
+  requireCheckoutReady(cart);
+  return { cart, profile };
+}
+
+export async function revokeActivePreviews(
+  tx: CartTransaction,
+  userId: string,
+  editedAt: Date,
+) {
+  await tx
+    .update(orderPreviews)
+    .set({ revokedAt: editedAt })
+    .where(activePreviewsAt(userId, editedAt));
 }
 
 export async function readCart(userId: string) {
@@ -309,9 +368,7 @@ export async function addToCart(userId: string, input: AddToCartArguments) {
         constraints,
         args.allow_budget_overrun ? Number.MAX_SAFE_INTEGER : approvedTotal,
       );
-      const blocker = cart.warnings[0];
-      if (blocker)
-        throw new CartError(blocker.code as keyof typeof warningMessages);
+      requireCheckoutReady(cart);
       if (args.allow_budget_overrun && cart.total > constraints.budget)
         approvedTotal = cart.total;
 
@@ -319,6 +376,7 @@ export async function addToCart(userId: string, input: AddToCartArguments) {
         .update(carts)
         .set({ snapshot: cart, constraints: stored, approvedTotal })
         .where(eq(carts.userId, userId));
+      await revokeActivePreviews(tx, userId, new Date());
       if (key)
         await tx
           .insert(cartAddRequests)

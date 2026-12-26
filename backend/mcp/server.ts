@@ -1,3 +1,13 @@
+import { placeOrder } from "../commerce/order";
+import {
+  placeOrderArgumentsSchema,
+  placedOrderSchema,
+} from "../contracts/order";
+import { previewOrder } from "../commerce/preview";
+import {
+  orderPreviewSchema,
+  previewOrderArgumentsSchema,
+} from "../contracts/preview";
 import { getMenu } from "../commerce/menu";
 import { menuArgumentsSchema, menuResultsSchema } from "../contracts/menu";
 import { OrderingConstraintError } from "../commerce/checks";
@@ -79,6 +89,84 @@ export async function serveMcp(
         const details = cartErrorDetails(
           error,
           "Could not update your cart. Try again.",
+        );
+        return {
+          isError: true,
+          content: [{ type: "text", text: details.message }],
+          _meta: { "twiggy/cart_error": details },
+        };
+      }
+    },
+  );
+  server.registerTool(
+    "preview_order",
+    {
+      description:
+        "Revalidate your cart and issue a short-lived order preview with total in INR and ETA in minutes. Does not place an order. Keep the confirmation ID out of user-facing text.",
+      inputSchema: previewOrderArgumentsSchema,
+      outputSchema: orderPreviewSchema,
+      annotations: {
+        readOnlyHint: false,
+        destructiveHint: false,
+        idempotentHint: false,
+        openWorldHint: false,
+      },
+    },
+    async () => {
+      try {
+        const preview = await previewOrder(principal.userId);
+        return {
+          content: [
+            {
+              type: "text",
+              text: `Order preview for ${preview.restaurant.name}. Total ₹${preview.total}, ETA ${preview.eta_minutes} min.`,
+            },
+          ],
+          structuredContent: preview,
+        };
+      } catch (error) {
+        const details = cartErrorDetails(
+          error,
+          "Could not preview your order. Try again.",
+        );
+        return {
+          isError: true,
+          content: [{ type: "text", text: details.message }],
+          _meta: { "twiggy/cart_error": details },
+        };
+      }
+    },
+  );
+  server.registerTool(
+    "place_order",
+    {
+      description:
+        "Place the exact previewed order only after the user explicitly approves it. Call once with its confirmation ID. Orders above ₹2,000 are unavailable until second approval is supported.",
+      inputSchema: placeOrderArgumentsSchema,
+      outputSchema: placedOrderSchema,
+      annotations: {
+        readOnlyHint: false,
+        destructiveHint: true,
+        idempotentHint: false,
+        openWorldHint: false,
+      },
+    },
+    async (input) => {
+      try {
+        const order = await placeOrder(principal.userId, input);
+        return {
+          content: [
+            {
+              type: "text",
+              text: `Order placed. Total ₹${order.total}, ETA ${order.eta_minutes} min.`,
+            },
+          ],
+          structuredContent: order,
+        };
+      } catch (error) {
+        const details = cartErrorDetails(
+          error,
+          "Could not confirm placement. Check before trying again.",
         );
         return {
           isError: true,

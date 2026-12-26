@@ -19,6 +19,7 @@ import type {
   CartConstraints,
   CartSnapshot,
 } from "../contracts/cart";
+import type { StoredOrderQuote } from "../contracts/preview";
 import type { OrderingProfile } from "../contracts/profile";
 
 const privateSchema = pgSchema("twiggy_private");
@@ -55,6 +56,43 @@ export const cartAddRequests = privateSchema.table(
     result: jsonb().$type<CartSnapshot>().notNull(),
   },
   (table) => [primaryKey({ columns: [table.userId, table.key] })],
+);
+
+export const orderPreviews = privateSchema.table(
+  "order_previews",
+  {
+    confirmationId: uuid("confirmation_id").primaryKey(),
+    userId: uuid("user_id").notNull(),
+    cartRevision: doublePrecision("cart_revision").notNull(),
+    total: doublePrecision().notNull(),
+    stage: integer().notNull(),
+    issuedAt: timestamp("issued_at", { withTimezone: true }).notNull(),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    consumedAt: timestamp("consumed_at", { withTimezone: true }),
+    revokedAt: timestamp("revoked_at", { withTimezone: true }),
+    quote: jsonb().$type<StoredOrderQuote>(),
+  },
+  (table) => [
+    index("order_previews_owner_idx").on(table.userId, table.expiresAt),
+  ],
+);
+
+export const orders = privateSchema.table(
+  "orders",
+  {
+    id: uuid().primaryKey(),
+    userId: uuid("user_id").notNull(),
+    confirmationId: uuid("confirmation_id")
+      .notNull()
+      .unique()
+      .references(() => orderPreviews.confirmationId),
+    quote: jsonb().$type<StoredOrderQuote>().notNull(),
+    placedAt: timestamp("placed_at", { withTimezone: true }).notNull(),
+    expectedDeliveryAt: timestamp("expected_delivery_at", {
+      withTimezone: true,
+    }).notNull(),
+  },
+  (table) => [index("orders_owner_idx").on(table.userId, table.placedAt)],
 );
 
 export const restaurants = privateSchema.table(
