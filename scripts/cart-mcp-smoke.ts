@@ -432,6 +432,46 @@ async function run() {
         (await add(token, { dish_id: sourceDish, quantity: 2 })).total,
         initial.total * 2,
       );
+      step = "request restrictions survive edits and block unsafe replacements";
+      await edit({ action: "clear" });
+      await add(token, {
+        dish_id: sourceDish,
+        quantity: 1,
+        constraints: {
+          exclude_allergens: ["gluten"],
+          max_total: initial.total * 2,
+        },
+      });
+      const restricted = await edit({
+        action: "set_quantity",
+        dish_id: sourceDish,
+        quantity: 2,
+      });
+      await denied(
+        {
+          action: "swap",
+          dish_id: sourceDish,
+          replacement_dish_id: replacement,
+        },
+        "allergen_excluded",
+      );
+      assert.deepEqual(await view(token), restricted);
+      await edit({ action: "clear" });
+      const capped = await add(token, {
+        dish_id: replacement,
+        quantity: 1,
+        constraints: { max_total: twoLines.items[1].unit_price },
+      });
+      await denied(
+        {
+          action: "swap",
+          dish_id: replacement,
+          replacement_dish_id: sourceDish,
+          allow_budget_overrun: true,
+        },
+        "budget_cap",
+      );
+      assert.deepEqual(await view(token), capped);
       assert.deepEqual(await view(second.token), isolated);
       console.log("Gate 3.1 direct MCP update_cart checks passed.");
       return;

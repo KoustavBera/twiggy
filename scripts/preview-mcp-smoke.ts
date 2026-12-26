@@ -16,7 +16,10 @@ import {
   orderPreviewDisplaySchema,
   orderPreviewSchema,
 } from "../backend/contracts/preview";
-import { placedOrderSchema } from "../backend/contracts/order";
+import {
+  additionalApprovalSchema,
+  placedOrderSchema,
+} from "../backend/contracts/order";
 import { migrationDatabase } from "../backend/db/migration-target";
 import {
   carts,
@@ -345,16 +348,32 @@ async function run() {
     assert.equal(high.revision, added.revision);
     assert.deepEqual(await storedCart(owner.userId), added);
 
+    let pending: ReturnType<typeof additionalApprovalSchema.parse> | undefined;
     if (checkPlacement) {
-      step = "high-value approval is blocked without consuming the preview";
-      await assert.rejects(
-        () => place(owner.token, high.confirmation_id),
-        assertErrorCode("high_value_checkout_unavailable"),
+      step =
+        "high-value first approval consumes one ID without placing an order";
+      const race = await Promise.allSettled(
+        [1, 2].map(() =>
+          callCartTool(
+            owner.token,
+            "place_order",
+            { confirmation_id: high.confirmation_id },
+            endpoint,
+          ),
+        ),
       );
-      const blocked = await confirmationRow(owner.userId, high.confirmation_id);
-      assert.equal(blocked.consumedAt, null);
-      assert.equal(blocked.revokedAt, null);
-      assert.equal(blocked.stage, 1);
+      const accepted = race.filter((result) => result.status === "fulfilled");
+      const rejected = race.filter((result) => result.status === "rejected");
+      assert.equal(accepted.length, 1);
+      assert.equal(rejected.length, 1);
+      assert.ok(assertErrorCode("confirmation_used")(rejected[0].reason));
+      pending = additionalApprovalSchema.parse(accepted[0].value);
+      assert.ok(pending.confirmation_id !== high.confirmation_id);
+      assert.equal(pending.expires_at, high.expires_at);
+      await assert.rejects(
+        () => place(other.token, pending!.confirmation_id),
+        assertErrorCode("confirmation_invalid"),
+      );
       assert.equal((await placedRows(owner.userId)).length, 0);
       assert.deepEqual(await storedCart(owner.userId), added);
     }
@@ -362,7 +381,7 @@ async function run() {
     step =
       "idempotent replay leaves previews active; committed cart edit revokes them";
     await callCartTool(owner.token, "add_to_cart", addArgs, endpoint);
-    assert.equal(await active(new Date()), 2);
+    assert.equal(await active(new Date()), checkPlacement ? 1 : 2);
     const edit = cartSnapshotSchema.parse(
       await callCartTool(
         owner.token,
@@ -375,7 +394,7 @@ async function run() {
     assert.equal(await active(new Date()), 0);
     assert.ok(
       (await previewRows(owner.userId)).every(
-        (record) => record.revokedAt !== null,
+        (record) => record.revokedAt !== null || record.consumedAt !== null,
       ),
     );
 
@@ -390,7 +409,10 @@ async function run() {
       assertErrorCode("restaurant_closed"),
     );
     assert.deepEqual(trace, ["preview_order"]);
-    assert.equal((await previewRows(owner.userId)).length, 2);
+    assert.equal(
+      (await previewRows(owner.userId)).length,
+      checkPlacement ? 3 : 2,
+    );
     assert.deepEqual(await storedCart(owner.userId), edit);
     console.log(
       "Direct preview MCP checks passed, including expiry, repricing, edit revocation and newly closed restaurant rejection.",
@@ -492,6 +514,44 @@ async function run() {
       assert.equal(approved.total, 2000);
       assert.equal(approved.double_confirmation_required, false);
       assert.equal((await placedRows(owner.userId)).length, 0);
+      if (pending)
+        await assert.rejects(
+          () => place(owner.token, pending!.confirmation_id),
+          assertErrorCode("confirmation_changed"),
+        );
+      const approvedRow = await confirmationRow(
+        owner.userId,
+        approved.confirmation_id,
+      );
+      assert.ok(approvedRow.quote);
+      const collision = randomUUID();
+      const nowForFixture = new Date();
+      await db.insert(orders).values({
+        id: collision,
+        userId: owner.userId,
+        confirmationId: approved.confirmation_id,
+        quote: approvedRow.quote,
+        placedAt: nowForFixture,
+        expectedDeliveryAt: nowForFixture,
+      });
+      try {
+        await assert.rejects(
+          () => place(owner.token, approved.confirmation_id),
+          assertErrorCode("cart_unavailable"),
+        );
+        assert.equal(
+          (await confirmationRow(owner.userId, approved.confirmation_id))
+            .consumedAt,
+          null,
+        );
+        assert.deepEqual(await storedCart(owner.userId), edit);
+      } finally {
+        await db
+          .delete(orders)
+          .where(
+            and(eq(orders.id, collision), eq(orders.userId, owner.userId)),
+          );
+      }
       const concurrent = await Promise.allSettled([
         place(owner.token, approved.confirmation_id),
         place(owner.token, approved.confirmation_id),
@@ -549,8 +609,59 @@ async function run() {
       assert.deepEqual(clearedRow.constraints, {});
       assert.equal(clearedRow.approvedTotal, null);
       assert.equal((await placedRows(other.userId)).length, 0);
+      step = "fresh second approval places a high-value order once";
+      await db.update(dishes).set({ price: 2001 }).where(eq(dishes.id, dishId));
+      await callCartTool(
+        other.token,
+        "add_to_cart",
+        { dish_id: dishId, quantity: 1 },
+        endpoint,
+      );
+      const startHigh = async () => {
+        const quote = await preview(other.token);
+        return additionalApprovalSchema.parse(
+          await callCartTool(
+            other.token,
+            "place_order",
+            {
+              confirmation_id: quote.confirmation_id,
+            },
+            endpoint,
+          ),
+        );
+      };
+      const expired = await startHigh();
+      const clock = Date.now();
+      await db
+        .update(orderPreviews)
+        .set({
+          issuedAt: new Date(clock - 2000),
+          expiresAt: new Date(clock - 1000),
+        })
+        .where(
+          and(
+            eq(orderPreviews.userId, other.userId),
+            eq(orderPreviews.confirmationId, expired.confirmation_id),
+          ),
+        );
+      await assert.rejects(
+        () => place(other.token, expired.confirmation_id),
+        assertErrorCode("confirmation_expired"),
+      );
+      assert.equal((await placedRows(other.userId)).length, 0);
+      const second = await startHigh();
+      const final = await Promise.allSettled(
+        [1, 2].map(() => place(other.token, second.confirmation_id)),
+      );
+      const winner = final.find((item) => item.status === "fulfilled");
+      assert.equal(winner?.value.total, 2001);
+      assert.equal(
+        final.filter((item) => item.status === "fulfilled").length,
+        1,
+      );
+      assert.equal((await placedRows(other.userId)).length, 1);
       console.log(
-        "Direct placement MCP checks passed. Exactly one ₹2,000 order after explicit approval and concurrent retries, zero ₹2,001 orders.",
+        "Direct MCP checkout passed at ₹2,000 and ₹2,001, including rollback and second-stage races.",
       );
     }
   } finally {

@@ -7,7 +7,7 @@ import type {
 } from "../backend/contracts/cart";
 import { cartSnapshotSchema } from "../backend/contracts/gate1";
 import {
-  placedOrderSchema,
+  placeOrderResultSchema,
   type PlacedOrder,
 } from "../backend/contracts/order";
 
@@ -68,18 +68,30 @@ export function useCartPanel(
     setPreview(undefined);
     setReceipt(undefined);
     confirmation.current = null;
+    const reviewedPreview = preview;
     const args = action.name === "add_to_cart" ? action.args : undefined;
     try {
       const result = await callBrowserCartTool(action.name, action.args);
       if (pending.current !== operation) return;
       if (action.name === "preview_order") {
         const reviewed = orderPreviewSchema.parse(result);
-        if (!reviewed.double_confirmation_required)
-          confirmation.current = reviewed.confirmation_id;
+        confirmation.current = reviewed.confirmation_id;
         setPreview(orderPreviewDisplaySchema.strip().parse(reviewed));
       } else if (action.name === "place_order") {
-        setReceipt(placedOrderSchema.parse(result));
-        setCart(undefined);
+        const order = placeOrderResultSchema.parse(result);
+        if (
+          order.status === "additional_confirmation_required" &&
+          reviewedPreview
+        ) {
+          confirmation.current = order.confirmation_id;
+          setPreview({ ...reviewedPreview, expires_at: order.expires_at });
+          setNotice(
+            "Second approval required. Review and select Place order again to confirm.",
+          );
+        } else if (order.status === "PLACED") {
+          setReceipt(order);
+          setCart(undefined);
+        }
       } else {
         setCart(cartSnapshotSchema.parse(result));
       }
@@ -268,14 +280,17 @@ export function CartPanel({
             Decline
           </button>
         )}
-        {panel.preview && !panel.preview.double_confirmation_required && (
+        {panel.preview && (
           <button
             type="button"
             className="btn-ghost"
             disabled={panel.busy}
             onClick={panel.approveOrder}
           >
-            Place order · ₹{panel.preview.total}
+            {panel.preview.double_confirmation_required && !panel.notice
+              ? "Approve order"
+              : "Place order"}{" "}
+            · ₹{panel.preview.total}
           </button>
         )}
         {panel.followUp && (

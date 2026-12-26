@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { emptyCart } from "../contracts/gate1";
 import {
+  additionalApprovalSchema,
   placedOrderSchema,
   type PlaceOrderArguments,
 } from "../contracts/order";
@@ -35,7 +36,7 @@ export async function placeOrder(
         .from(orderPreviews)
         .where(ownedConfirmation)
         .for("update");
-      if (!preview || preview.stage !== 1)
+      if (!preview || (preview.stage !== 1 && preview.stage !== 2))
         throw new CartError("confirmation_invalid");
       if (preview.consumedAt) throw new CartError("confirmation_used");
       const now = new Date();
@@ -48,8 +49,6 @@ export async function placeOrder(
       ) {
         throw new CartError("confirmation_changed");
       }
-      if (preview.total > highValueThresholdInr)
-        throw new CartError("high_value_checkout_unavailable");
 
       const { cart, profile } = await recheckCartForCheckout(
         tx,
@@ -57,8 +56,6 @@ export async function placeOrder(
         locked,
       );
       const quote = quoteForCheckout(cart, profile);
-      if (cart.total > highValueThresholdInr)
-        throw new CartError("high_value_checkout_unavailable");
       if (
         cart.total !== preview.total ||
         !isDeepStrictEqual(preview.quote, quote)
@@ -73,6 +70,30 @@ export async function placeOrder(
         .where(and(ownedConfirmation, activePreviewsAt(userId, placedAt)))
         .returning({ stage: orderPreviews.stage });
       if (!consumed) throw new CartError("confirmation_expired");
+
+      const highValue = cart.total > highValueThresholdInr;
+      if (preview.stage === 2 && !highValue)
+        throw new CartError("confirmation_invalid");
+      if (preview.stage === 1 && highValue) {
+        const pending = additionalApprovalSchema.parse({
+          status: "additional_confirmation_required",
+          confirmation_id: randomUUID(),
+          total: cart.total,
+          expires_at: preview.expiresAt.toISOString(),
+        });
+        await revokeActivePreviews(tx, userId, placedAt);
+        await tx.insert(orderPreviews).values({
+          confirmationId: pending.confirmation_id,
+          userId,
+          cartRevision: cart.revision,
+          total: cart.total,
+          stage: 2,
+          issuedAt: placedAt,
+          expiresAt: preview.expiresAt,
+          quote,
+        });
+        return pending;
+      }
 
       const receipt = placedOrderSchema.parse({
         order_id: randomUUID(),

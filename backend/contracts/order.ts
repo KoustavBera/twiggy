@@ -18,3 +18,28 @@ export const placedOrderSchema = z.strictObject({
 
 export type PlaceOrderArguments = z.infer<typeof placeOrderArgumentsSchema>;
 export type PlacedOrder = z.infer<typeof placedOrderSchema>;
+
+export const additionalApprovalSchema = z.strictObject({
+  status: z.literal("additional_confirmation_required"),
+  confirmation_id: z.uuid(),
+  total: placedOrderSchema.shape.total,
+  expires_at: z.iso.datetime(),
+});
+
+export const placeOrderResultSchema = z.discriminatedUnion("status", [
+  placedOrderSchema,
+  additionalApprovalSchema,
+]);
+
+// The MCP SDK advertises output schemas rooted in an object.
+export const placeOrderOutputSchema = z
+  .strictObject({
+    status: z.enum(["PLACED", "additional_confirmation_required"]),
+    total: placedOrderSchema.shape.total,
+    order_id: placedOrderSchema.shape.order_id.optional(),
+    eta_minutes: placedOrderSchema.shape.eta_minutes.optional(),
+    can_cancel: placedOrderSchema.shape.can_cancel.optional(),
+    confirmation_id: additionalApprovalSchema.shape.confirmation_id.optional(),
+    expires_at: additionalApprovalSchema.shape.expires_at.optional(),
+  })
+  .refine((result) => placeOrderResultSchema.safeParse(result).success);

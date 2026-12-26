@@ -1,7 +1,7 @@
 import { placeOrder } from "../commerce/order";
 import {
   placeOrderArgumentsSchema,
-  placedOrderSchema,
+  placeOrderOutputSchema,
 } from "../contracts/order";
 import { previewOrder } from "../commerce/preview";
 import {
@@ -183,9 +183,9 @@ export async function serveMcp(
     "place_order",
     {
       description:
-        "Place the exact previewed order only after the user explicitly approves it. Call once with its confirmation ID. Orders above ₹2,000 are unavailable until second approval is supported.",
+        "Place the exact previewed order only after the user explicitly approves it. Call once with its confirmation ID. Above ₹2,000 the first approval returns a new confirmation ID. Ask for a fresh explicit approval before submitting that ID.",
       inputSchema: placeOrderArgumentsSchema,
-      outputSchema: placedOrderSchema,
+      outputSchema: placeOrderOutputSchema,
       annotations: {
         readOnlyHint: false,
         destructiveHint: true,
@@ -200,7 +200,10 @@ export async function serveMcp(
           content: [
             {
               type: "text",
-              text: `Order placed. Total ₹${order.total}, ETA ${order.eta_minutes} min.`,
+              text:
+                order.status === "PLACED"
+                  ? `Order placed. Total ₹${order.total}, ETA ${order.eta_minutes} min.`
+                  : `A second explicit approval is required for ₹${order.total}.`,
             },
           ],
           structuredContent: order,

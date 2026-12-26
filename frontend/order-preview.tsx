@@ -35,7 +35,7 @@ export function OrderPreviewDetails({
         </time>
         .{" "}
         {preview.double_confirmation_required
-          ? "Checkout for this total is unavailable."
+          ? "This total requires two separate approvals."
           : "Awaiting approval."}
       </p>
       {preview.double_confirmation_required && (

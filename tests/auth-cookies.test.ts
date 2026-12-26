@@ -210,6 +210,32 @@ test("isSameOriginRequest enforces Origin/Referer allowlist and rejects cross-or
     ),
     false,
   );
+  // Next.js loopback rewrite: request.url has localhost while Host/Origin are 127.0.0.1.
+  assert.equal(
+    isSameOriginRequest(
+      new Request("http://localhost:3101/api/mcp/call", {
+        method: "POST",
+        headers: {
+          Host: "127.0.0.1:3101",
+          Origin: "http://127.0.0.1:3101",
+        },
+      }),
+    ),
+    true,
+  );
+  // Cross-scheme downgrade is rejected even when host matches.
+  assert.equal(
+    isSameOriginRequest(
+      new Request("https://twiggy.example/api/mcp/call", {
+        method: "POST",
+        headers: {
+          Host: "twiggy.example",
+          Origin: "http://twiggy.example",
+        },
+      }),
+    ),
+    false,
+  );
 });
 
 test("sanitizeNextPath allows only single-slash relative paths", () => {

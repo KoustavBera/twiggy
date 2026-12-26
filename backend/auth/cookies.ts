@@ -209,10 +209,39 @@ function parseOrigin(raw: string | null | undefined): string | null {
 
 export function isSameOriginRequest(request: Request): boolean {
   const allowed = new Set<string>();
-  const requestOrigin = parseOrigin(request.url);
-  if (requestOrigin) allowed.add(requestOrigin);
+  let requestProtocol: string | null = null;
+  try {
+    const reqUrl = new URL(request.url);
+    if (reqUrl.protocol === "http:" || reqUrl.protocol === "https:") {
+      allowed.add(reqUrl.origin);
+      requestProtocol = reqUrl.protocol;
+    }
+  } catch {
+    // Ignore malformed request URL.
+  }
   const appOrigin = parseOrigin(process.env.APP_URL);
   if (appOrigin) allowed.add(appOrigin);
+
+  // Next.js servers and reverse proxies may rewrite request.url hostname
+  // (e.g. localhost vs 127.0.0.1 or preview domains). Also allow the matching
+  // request Host header with the request protocol.
+  const hostHeader = request.headers.get("host")?.trim();
+  if (hostHeader) {
+    const forwardedProto = request.headers
+      .get("x-forwarded-proto")
+      ?.split(",")[0]
+      ?.trim()
+      .toLowerCase();
+    const proto =
+      forwardedProto === "https" || forwardedProto === "http"
+        ? `${forwardedProto}:`
+        : requestProtocol;
+    if (proto) {
+      const hostOrigin = parseOrigin(`${proto}//${hostHeader}`);
+      if (hostOrigin) allowed.add(hostOrigin);
+    }
+  }
+
   if (allowed.size === 0) return false;
 
   const originHeader = request.headers.get("origin");
