@@ -18,6 +18,12 @@ Use one Next.js and TypeScript deployment. Keep the single configurable Groq mod
 
 Preserve the brief's eight tool names, typed input and output requirements, token exchange, original IDs and preview-before-placement behavior. Record organizer-provided fixtures separately from local schema decisions. For each extension, replay old inputs and parse new outputs with the previous consumer. Use optional fields only when compatible. If a strict consumer rejects an addition, retain its original response shape and make the enhancement opt-in. Keep the full menu available when search returns compact results.
 
+## Ordering profiles
+
+`GET /api/profile` and `PUT /api/profile` require a Supabase bearer token. GET returns `{"profile":null}` before a user saves preferences. PUT replaces the caller's complete profile with `city`, `diet`, `allergens`, `budget` in INR, and `address`. Supply an address as `{"label":"Delivery address","lat":12.97,"lng":77.59}` or use `null` for a city-only profile.
+
+The commerce service reads the same private profile row for password login and eval identities. Eval token requests may omit the address and still return only `{"token":"..."}`. Existing profiles without an address read as city-only profiles. Gate 2.3 resolves their ETA using the documented city centroid.
+
 ## Search and recovery
 
 1. Derive identity from credentials. Merge profile restrictions with stricter supplied constraints. Preserve relevant restrictions across edits.

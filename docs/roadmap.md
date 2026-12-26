@@ -42,7 +42,8 @@ Each checkbox is a small deliverable with an observable check. Complete gates 1â
 
 - [x] **2.1** Seed the complete JSON catalogue twice. Check counts, original IDs, restaurant links and all 430 zero-spice records. Keep source fixtures read-only.
   - Applied the private catalogue migration to Twiggy Supabase. The first seed inserted 120 restaurants and 3,000 dishes. The second inserted zero and verified every row against the fixtures.
-- [ ] **2.2** Save address, city, diet, allergens and budget in the profile. Verify the same user data is available to commerce through both login and eval identities.
+- [x] **2.2** Save address, city, diet, allergens and budget in the profile. Verify the same user data is available to commerce through both login and eval identities.
+  - Verified password login and fresh eval identities against Twiggy Supabase through the local production build. Confirmed address persistence after relogin, city-only compatibility and owner isolation.
 - [ ] **2.3** Build the shared eligibility, totals and ETA checks. Cover four diets, seven allergen tags, city, closed restaurants, explicit caps and deadline boundaries before enabling writes.
 - [ ] **2.4** Add `search_restaurants` with SQL eligibility filters, normalized keywords and fixed ranking weights. Test cuisine, veg, price, rating, spice, ETA, ties and no matches.
 - [ ] **2.4a** Save a reproducible `RETRIEVAL_MODE=sql` baseline through direct MCP calls. Freeze requests, profiles, expected eligible IDs, response shape, weights and revision. Verify zero embedding calls.

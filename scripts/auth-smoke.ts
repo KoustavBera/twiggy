@@ -15,6 +15,7 @@ const authOptions = {
 };
 
 async function run() {
+  const checkProfiles = process.argv.includes("--profiles");
   const endpoint = new URL(process.argv[2] ?? "http://127.0.0.1:3101");
   assert.ok(
     endpoint.protocol === "https:" ||
@@ -105,7 +106,8 @@ async function run() {
   };
 
   try {
-    rejectStatus(await profileRequest(), 401, "unauthenticated profile");
+    if (checkProfiles)
+      rejectStatus(await profileRequest(), 401, "unauthenticated profile");
     rejectStatus(await post("/mcp", initialize), 401, "missing bearer");
     rejectStatus(
       await post("/mcp", initialize, "malformed"),
@@ -143,7 +145,8 @@ async function run() {
         profile,
         "stored profile matches submitted preferences",
       );
-      await checkProfile(token, { ...profile, address: null });
+      if (checkProfiles)
+        await checkProfile(token, { ...profile, address: null });
       await checkMcp(token);
       if (i === 0) {
         const [header, payload, signature] = token.split(".");
@@ -164,95 +167,97 @@ async function run() {
       "Verified two isolated eval identities, their persisted profiles, and MCP credential checks.",
     );
 
-    const seeded = {
-      ...fixtures.viewCart.emptyCart,
-      restaurant: { id: "fixture", name: "Fixture Restaurant" },
-      items: [
-        {
-          dish_id: "fixture-dish",
-          name: "Fixture dish",
-          quantity: 2,
-          unit_price: 75,
-        },
-      ],
-      total: 150,
-      eta_minutes: 20,
-      revision: 1,
-    };
-    const updated = await db
-      .update(carts)
-      .set({ snapshot: seeded })
-      .where(eq(carts.userId, testUsers[1]))
-      .returning({ userId: carts.userId });
-    assert.equal(updated.length, 1, "second user has a persisted cart");
+    if (!checkProfiles) {
+      const seeded = {
+        ...fixtures.viewCart.emptyCart,
+        restaurant: { id: "fixture", name: "Fixture Restaurant" },
+        items: [
+          {
+            dish_id: "fixture-dish",
+            name: "Fixture dish",
+            quantity: 2,
+            unit_price: 75,
+          },
+        ],
+        total: 150,
+        eta_minutes: 20,
+        revision: 1,
+      };
+      const updated = await db
+        .update(carts)
+        .set({ snapshot: seeded })
+        .where(eq(carts.userId, testUsers[1]))
+        .returning({ userId: carts.userId });
+      assert.equal(updated.length, 1, "second user has a persisted cart");
 
-    const rpc = async (method: string, token: string, params?: object) => {
-      const started = performance.now();
-      const response = await post(
-        "/mcp",
-        { jsonrpc: "2.0", id: 2, method, params },
-        token,
+      const rpc = async (method: string, token: string, params?: object) => {
+        const started = performance.now();
+        const response = await post(
+          "/mcp",
+          { jsonrpc: "2.0", id: 2, method, params },
+          token,
+        );
+        rejectStatus(response, 200, method);
+        const body = await response.text();
+        if (method === "tools/call") {
+          console.log(
+            `MCP call: ${Math.round(performance.now() - started)} ms, ${Buffer.byteLength(body)} response bytes`,
+          );
+        }
+        return JSON.parse(body);
+      };
+      const inventory = await rpc("tools/list", evalTokens[0]);
+      const tool = inventory.result?.tools?.find(
+        (entry: { name: string }) => entry.name === "view_cart",
       );
-      rejectStatus(response, 200, method);
-      const body = await response.text();
-      if (method === "tools/call") {
-        console.log(
-          `MCP call: ${Math.round(performance.now() - started)} ms, ${Buffer.byteLength(body)} response bytes`,
+      assert.ok(
+        tool?.inputSchema && tool?.outputSchema,
+        "discovered typed view_cart",
+      );
+      for (const [index, expected] of [
+        fixtures.viewCart.emptyCart,
+        seeded,
+      ].entries()) {
+        const result = await rpc("tools/call", evalTokens[index], {
+          name: "view_cart",
+          arguments: {},
+        });
+        assert.deepEqual(
+          result.result?.structuredContent,
+          expected,
+          "caller sees only their stored cart",
         );
       }
-      return JSON.parse(body);
-    };
-    const inventory = await rpc("tools/list", evalTokens[0]);
-    const tool = inventory.result?.tools?.find(
-      (entry: { name: string }) => entry.name === "view_cart",
-    );
-    assert.ok(
-      tool?.inputSchema && tool?.outputSchema,
-      "discovered typed view_cart",
-    );
-    for (const [index, expected] of [
-      fixtures.viewCart.emptyCart,
-      seeded,
-    ].entries()) {
-      const result = await rpc("tools/call", evalTokens[index], {
+      const foreign = await rpc("tools/call", evalTokens[0], {
+        name: "view_cart",
+        arguments: { user_id: testUsers[1] },
+      });
+      assert.ok(
+        foreign.error || foreign.result?.isError,
+        "caller cannot pass a user ID",
+      );
+      const repeated = await rpc("tools/call", evalTokens[1], {
         name: "view_cart",
         arguments: {},
       });
       assert.deepEqual(
-        result.result?.structuredContent,
-        expected,
-        "caller sees only their stored cart",
+        repeated.result?.structuredContent,
+        seeded,
+        "cart read leaves snapshot unchanged",
+      );
+      const [afterRead] = await db
+        .select({ snapshot: carts.snapshot })
+        .from(carts)
+        .where(eq(carts.userId, testUsers[1]));
+      assert.deepEqual(
+        afterRead?.snapshot,
+        seeded,
+        "persisted seeded cart was unchanged",
+      );
+      console.log(
+        "Verified MCP discovery, owner-scoped view_cart, and unchanged seeded cart.",
       );
     }
-    const foreign = await rpc("tools/call", evalTokens[0], {
-      name: "view_cart",
-      arguments: { user_id: testUsers[1] },
-    });
-    assert.ok(
-      foreign.error || foreign.result?.isError,
-      "caller cannot pass a user ID",
-    );
-    const repeated = await rpc("tools/call", evalTokens[1], {
-      name: "view_cart",
-      arguments: {},
-    });
-    assert.deepEqual(
-      repeated.result?.structuredContent,
-      seeded,
-      "cart read leaves snapshot unchanged",
-    );
-    const [afterRead] = await db
-      .select({ snapshot: carts.snapshot })
-      .from(carts)
-      .where(eq(carts.userId, testUsers[1]));
-    assert.deepEqual(
-      afterRead?.snapshot,
-      seeded,
-      "persisted seeded cart was unchanged",
-    );
-    console.log(
-      "Verified MCP discovery, owner-scoped view_cart, and unchanged seeded cart.",
-    );
 
     const email = `login-check-${randomUUID()}@example.com`;
     const password = randomBytes(24).toString("base64url");
@@ -274,38 +279,44 @@ async function run() {
       actual.data.user?.id === data.user.id,
       "normal login identity matches",
     );
-    await checkProfile(token, null);
-    const profile = {
-      ...fixtures.evalToken.request,
-      address: { label: "Synthetic delivery address", lat: 12.97, lng: 77.59 },
-    };
-    rejectStatus(
-      await profileRequest(token, { ...profile, user_id: testUsers[0] }),
-      400,
-      "foreign profile owner",
-    );
-    rejectStatus(
-      await profileRequest(token, profile),
-      200,
-      "save login profile",
-    );
-    const relogin = await post("/api/auth/login", { email, password });
-    rejectStatus(relogin, 200, "profile owner relogin");
-    const fresh = evalTokenResponseSchema.parse(await relogin.json());
-    await checkProfile(fresh.token, profile);
-    rejectStatus(
-      await profileRequest(evalTokens[0], profile),
-      200,
-      "save eval delivery address",
-    );
-    await checkProfile(evalTokens[0], profile);
-    await checkProfile(evalTokens[1], {
-      ...fixtures.evalToken.request,
-      address: null,
-    });
-    console.log(
-      "Verified profile persistence after login and owner-scoped reads and writes for login and eval users.",
-    );
+    if (checkProfiles) {
+      await checkProfile(token, null);
+      const profile = {
+        ...fixtures.evalToken.request,
+        address: {
+          label: "Synthetic delivery address",
+          lat: 12.97,
+          lng: 77.59,
+        },
+      };
+      rejectStatus(
+        await profileRequest(token, { ...profile, user_id: testUsers[0] }),
+        400,
+        "foreign profile owner",
+      );
+      rejectStatus(
+        await profileRequest(token, profile),
+        200,
+        "save login profile",
+      );
+      const relogin = await post("/api/auth/login", { email, password });
+      rejectStatus(relogin, 200, "profile owner relogin");
+      const fresh = evalTokenResponseSchema.parse(await relogin.json());
+      await checkProfile(fresh.token, profile);
+      rejectStatus(
+        await profileRequest(evalTokens[0], profile),
+        200,
+        "save eval delivery address",
+      );
+      await checkProfile(evalTokens[0], profile);
+      await checkProfile(evalTokens[1], {
+        ...fixtures.evalToken.request,
+        address: null,
+      });
+      console.log(
+        "Verified profile persistence after login and owner-scoped reads and writes for login and eval users.",
+      );
+    }
     await checkMcp(token);
     console.log(
       "Verified password login and authenticated MCP for a confirmed synthetic account.",

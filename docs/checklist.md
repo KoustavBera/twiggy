@@ -52,7 +52,10 @@ Completed work and planned checks. See the [roadmap](roadmap.md) for acceptance 
 
 - [x] **2.1** Added Drizzle catalogue tables, a dish-to-restaurant foreign key and indexes for city and menu lookup. Applied migration `0003_catalogue` to the configured Twiggy Supabase project.
 - [x] **2.1** Ran `make db-seed` twice. The first run inserted 120 restaurants and 3,000 dishes. The second inserted zero rows. Both verified every field, original ID, restaurant link and all 430 zero-spice dishes. The JSON fixtures were unchanged.
-- [ ] **2.2–2.3** Verify profiles, then test shared SQL eligibility, totals and ETA.
+- [x] **2.2** Added bearer-authenticated profile reads and updates through the shared commerce service. Store delivery address and coordinates alongside city, diet, allergens and budget in the existing private profile row.
+- [x] **2.2** Added regression coverage for city-only profiles, invalid coordinates and foreign owner fields. Preserved the eval token request and response contract.
+- [x] **2.2** Verified persistence and owner isolation against Twiggy Supabase with `npm run auth:smoke -- http://127.0.0.1:3101 --profiles`. The smoke run removed its temporary accounts.
+- [ ] **2.3** Test shared SQL eligibility, totals and ETA.
 - [ ] **2.4–2.4a** Verify keyword search through MCP and save the SQL-only baseline with zero embedding calls.
 - [ ] **2.4b–2.4c** Document model and storage choices, index all 3,000 dishes and verify reuse and invalidation.
 - [ ] **2.4d–2.4e** Verify exact and filter-only bypass, real semantic retrieval, mixed constraints, deduplication and stable ranking.

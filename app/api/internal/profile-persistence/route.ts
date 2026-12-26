@@ -1,6 +1,6 @@
 import { evalTokenRequestSchema } from "../../../../backend/contracts/gate1";
 import { accessProbeProfile } from "../../../../backend/db/profile-persistence";
-import type { OrderingProfile } from "../../../../backend/db/schema";
+import type { OrderingProfile } from "../../../../backend/contracts/profile";
 
 export const runtime = "nodejs";
 
