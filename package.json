@@ -16,7 +16,11 @@
     "db:migrate": "node --import tsx scripts/profile-persistence.ts migrate",
     "db:verify-profile": "node --import tsx scripts/profile-persistence.ts verify",
     "auth:smoke": "node --import tsx scripts/auth-smoke.ts",
-    "db:seed": "node --import tsx scripts/seed-catalogue.ts"
+    "db:seed": "node --import tsx scripts/seed-catalogue.ts",
+    "check:search": "bash scripts/check-search.sh",
+    "baseline:search": "bash scripts/check-search.sh baseline",
+    "index:dishes": "node --import tsx scripts/index-dishes.ts",
+    "check:search-routing": "bash scripts/check-search.sh routing"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1",

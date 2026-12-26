@@ -1,0 +1,30 @@
+// Loaded by the local SQL baseline and routing checks.
+import { appendFileSync, readFileSync } from "node:fs";
+import { parseEnv } from "node:util";
+
+const audit = process.env.TWIGGY_BASELINE_AUDIT;
+if (!audit) {
+  throw new Error("The search fetch guard requires audit output");
+}
+
+const configured = parseEnv(readFileSync(".env", "utf8"));
+const authOrigin = new URL(
+  process.env.NEXT_PUBLIC_SUPABASE_URL ?? configured.NEXT_PUBLIC_SUPABASE_URL,
+).origin;
+const authPaths = new Set([
+  "/auth/v1/user",
+  "/auth/v1/token",
+  "/auth/v1/admin/users",
+]);
+const fetchRequest = globalThis.fetch;
+
+appendFileSync(audit, "guard-started\n");
+globalThis.fetch = async function (input, init) {
+  const url = new URL(input instanceof Request ? input.url : input);
+  if (url.origin !== authOrigin || !authPaths.has(url.pathname)) {
+    appendFileSync(audit, "blocked-fetch\n");
+    throw new Error("Unexpected outbound HTTP during the search check");
+  }
+  appendFileSync(audit, "auth-fetch\n");
+  return fetchRequest(input, { ...init, redirect: "error" });
+};

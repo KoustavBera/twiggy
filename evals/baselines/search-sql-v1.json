@@ -1,0 +1,242 @@
+{
+  "timestamp": "2026-12-26T07:55:45.397Z",
+  "passed": true,
+  "mode": "sql",
+  "model": null,
+  "model_cost_usd": 0,
+  "execution": "local production build via authenticated Streamable HTTP against seeded Supabase",
+  "fixture": "twiggy-sql-search-v1",
+  "revision": {
+    "head": "8af989f6929d9326c2402a087d7e533bc2c7e72a",
+    "dirty": true,
+    "source_sha256": "b5374604b6172d70767d42676a169ac12d9d8237cd8b23afd3326545448d3662"
+  },
+  "dataset": {
+    "restaurants_sha256": "4b5456c2fc5d90e8f641a93bf0ed376503597e3eab25f3b7b5b1142235eaed08",
+    "dishes_sha256": "c83e1dea36bc499cc46e5b01205694a7c3315d16720ab6caea08b3ed15b15c23"
+  },
+  "runtime": {
+    "node": "v22.23.4"
+  },
+  "ranking": {
+    "keyword": 60,
+    "rating": 15,
+    "spice": 10,
+    "price": 8,
+    "eta": 7,
+    "priceReferenceInr": 500,
+    "etaReferenceMinutes": 60,
+    "defaultRestaurantLimit": 3,
+    "dishesPerRestaurant": 3
+  },
+  "tool_schema_sha256": "d5d4de6d828075fb5308b8aa68192d021f6dffa78458282b308455f7705bb861",
+  "profiles": {
+    "bengaluru": {
+      "city": "Bengaluru",
+      "diet": "veg",
+      "allergens": [
+        "peanut"
+      ],
+      "budget": 500
+    },
+    "pune": {
+      "city": "Pune",
+      "diet": "veg",
+      "allergens": [
+        "peanut"
+      ],
+      "budget": 500
+    }
+  },
+  "cases": [
+    {
+      "id": "exact-dosa",
+      "profile": "bengaluru",
+      "input": {
+        "query": "mysore, MASALA dosa",
+        "cuisine": "South Indian",
+        "max_total": 343,
+        "min_rating": 4.7,
+        "max_spice": 4,
+        "max_eta_minutes": 40
+      },
+      "expected": [
+        {
+          "restaurant_id": "R001",
+          "dish_ids": [
+            "D0001",
+            "D0025"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "filter-only",
+      "profile": "bengaluru",
+      "input": {
+        "cuisine": "South Indian",
+        "min_rating": 4.7,
+        "max_spice": 2,
+        "max_total": 228
+      },
+      "expected": [
+        {
+          "restaurant_id": "R001",
+          "dish_ids": [
+            "D0009"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "explicit-cap",
+      "profile": "bengaluru",
+      "input": {
+        "query": "Mysore Masala Dosa Chaat Hub 1",
+        "max_total": 342
+      },
+      "expected": []
+    },
+    {
+      "id": "missing-paneer-biryani",
+      "profile": "pune",
+      "input": {
+        "query": "paneer biryani",
+        "max_total": 300
+      },
+      "expected": []
+    },
+    {
+      "id": "descriptive-keywords",
+      "profile": "pune",
+      "input": {
+        "query": "something comforting after work"
+      },
+      "expected": []
+    }
+  ],
+  "embedding_evidence": {
+    "guarded": true,
+    "allowed_auth_fetches": 24,
+    "blocked_fetches": 0,
+    "embedding_calls": 0
+  },
+  "summary": {
+    "calls": 10,
+    "passed": 10,
+    "median_ms": 5952,
+    "p95_ms": 6763
+  },
+  "runs": [
+    {
+      "replay": 1,
+      "case": "exact-dosa",
+      "passed": true,
+      "elapsed_ms": 5872,
+      "response_bytes": 534,
+      "actual": [
+        {
+          "restaurant_id": "R001",
+          "dish_ids": [
+            "D0001",
+            "D0025"
+          ]
+        }
+      ]
+    },
+    {
+      "replay": 1,
+      "case": "filter-only",
+      "passed": true,
+      "elapsed_ms": 5427,
+      "response_bytes": 403,
+      "actual": [
+        {
+          "restaurant_id": "R001",
+          "dish_ids": [
+            "D0009"
+          ]
+        }
+      ]
+    },
+    {
+      "replay": 1,
+      "case": "explicit-cap",
+      "passed": true,
+      "elapsed_ms": 6288,
+      "response_bytes": 156,
+      "actual": []
+    },
+    {
+      "replay": 1,
+      "case": "missing-paneer-biryani",
+      "passed": true,
+      "elapsed_ms": 6461,
+      "response_bytes": 156,
+      "actual": []
+    },
+    {
+      "replay": 1,
+      "case": "descriptive-keywords",
+      "passed": true,
+      "elapsed_ms": 5503,
+      "response_bytes": 156,
+      "actual": []
+    },
+    {
+      "replay": 2,
+      "case": "exact-dosa",
+      "passed": true,
+      "elapsed_ms": 5704,
+      "response_bytes": 535,
+      "actual": [
+        {
+          "restaurant_id": "R001",
+          "dish_ids": [
+            "D0001",
+            "D0025"
+          ]
+        }
+      ]
+    },
+    {
+      "replay": 2,
+      "case": "filter-only",
+      "passed": true,
+      "elapsed_ms": 5952,
+      "response_bytes": 404,
+      "actual": [
+        {
+          "restaurant_id": "R001",
+          "dish_ids": [
+            "D0009"
+          ]
+        }
+      ]
+    },
+    {
+      "replay": 2,
+      "case": "explicit-cap",
+      "passed": true,
+      "elapsed_ms": 6763,
+      "response_bytes": 157,
+      "actual": []
+    },
+    {
+      "replay": 2,
+      "case": "missing-paneer-biryani",
+      "passed": true,
+      "elapsed_ms": 6031,
+      "response_bytes": 157,
+      "actual": []
+    },
+    {
+      "replay": 2,
+      "case": "descriptive-keywords",
+      "passed": true,
+      "elapsed_ms": 6143,
+      "response_bytes": 157,
+      "actual": []
+    }
+  ]
+}

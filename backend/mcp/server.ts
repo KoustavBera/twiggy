@@ -1,3 +1,9 @@
+import { OrderingConstraintError } from "../commerce/checks";
+import { searchRestaurants } from "../commerce/search";
+import {
+  searchArgumentsSchema,
+  searchResultsSchema,
+} from "../contracts/search";
 import { readCart } from "../commerce/cart";
 import {
   cartSnapshotSchema,
@@ -37,6 +43,52 @@ export async function serveMcp(
             { type: "text", text: "Could not read your cart. Try again." },
           ],
         };
+      }
+    },
+  );
+  server.registerTool(
+    "search_restaurants",
+    {
+      description:
+        "Find eligible restaurants and dishes in your profile city. Use query keywords or structured filters. Allergen tags reflect catalogue listings.",
+      inputSchema: searchArgumentsSchema,
+      outputSchema: searchResultsSchema,
+      annotations: { readOnlyHint: true },
+    },
+    async (input) => {
+      try {
+        const { results, routing } = await searchRestaurants(
+          principal.userId,
+          input,
+        );
+        const count = results.restaurants.length;
+        const text = count
+          ? `Found ${count} matching restaurant${count === 1 ? "" : "s"}.`
+          : "No eligible restaurants matched your search.";
+        const vectorPending =
+          routing?.route === "semantic" || routing?.route === "mixed";
+        return {
+          content: [
+            {
+              type: "text",
+              text: vectorPending ? `${text} Showing keyword results.` : text,
+            },
+          ],
+          structuredContent: results,
+          ...(routing
+            ? {
+                _meta: {
+                  "twiggy/retrieval": { route: routing.route, source: "sql" },
+                },
+              }
+            : {}),
+        };
+      } catch (error) {
+        const text =
+          error instanceof OrderingConstraintError
+            ? error.message
+            : "Restaurant search is unavailable. Try again.";
+        return { isError: true, content: [{ type: "text", text }] };
       }
     },
   );

@@ -22,7 +22,7 @@ Preserve the brief's eight tool names, typed input and output requirements, toke
 
 `GET /api/profile` and `PUT /api/profile` require a Supabase bearer token. GET returns `{"profile":null}` before a user saves preferences. PUT replaces the caller's complete profile with `city`, `diet`, `allergens`, `budget` in INR, and `address`. Supply an address as `{"label":"Delivery address","lat":12.97,"lng":77.59}` or use `null` for a city-only profile.
 
-The commerce service reads the same private profile row for password login and eval identities. Eval token requests may omit the address and still return only `{"token":"..."}`. Existing profiles without an address read as city-only profiles. Gate 2.3 resolves their ETA using the documented city centroid.
+The commerce service reads the same private profile row for password login and eval identities. Eval token requests may omit the address and still return only `{"token":"..."}`. Existing profiles without an address read as city-only profiles. City-only profiles use a fixed point for each catalogue city when estimating ETA.
 
 ## Search and recovery
 
@@ -32,6 +32,39 @@ The commerce service reads the same private profile row for password login and e
 4. In Gate 2, the shared commerce service supports `RETRIEVAL_MODE=sql` for the baseline and `RETRIEVAL_MODE=hybrid` for [conditional hybrid retrieval](adr/001-conditional-hybrid-retrieval.md). Both modes expose the same contracts. Exact and filter-only requests skip embeddings. Routing is deterministic and independent of Genie.
 5. For descriptive and mixed queries in hybrid mode, overlap keyword search with query-vector lookup. Cache vectors by normalized query and model version. Reapply SQL eligibility for every caller before similarity ranking, preserve explicit item constraints, merge by dish ID and rerank. Report degraded SQL fallback when vector retrieval fails.
 6. Verify both modes directly through MCP in Gate 2. In Gate 4, compare tuning changes with the SQL and untuned hybrid results using the [benchmark protocol](roadmap.md#benchmark-protocol). All candidates remain subject to the same eligibility rules.
+
+### Gate 2.4 SQL search
+
+The `search_restaurants` MCP tool and `POST /api/restaurants/search` use the same authenticated commerce service. The caller's profile supplies the city. Search accepts an optional `query`, `cuisine`, `diet`, `exclude_allergens`, `max_total` in INR per serving, `max_eta_minutes`, `min_rating`, `max_spice`, `preferred_spice` and `limit`. A search price cap still requires a check on the full cart total.
+
+SQL filters opening status, city, diet, listed allergens, price, ETA, cuisine, restaurant rating and maximum spice. Normalize keywords for case, accents and punctuation. Every distinct keyword must occur as a whole word in the dish name, restaurant name or cuisine. Restaurant descriptions are excluded from matching and responses.
+
+| Ranking component | Weight | Scoring |
+| --- | ---: | --- |
+| Keyword relevance | 60 | Matching all terms earns half the component. Dish-name matches earn the remaining share in proportion to the number of terms. |
+| Restaurant rating | 15 | Scale the 0–5 rating to 0–1. |
+| Preferred spice | 10 | Subtract the distance from the preferred level divided by five from 1. Omit this component when there is no preference. |
+| Price | 8 | Use `1 / (1 + price / 500)`. |
+| ETA | 7 | Use `1 / (1 + eta_minutes / 60)`. |
+
+Rank restaurants by their best eligible dish. Break equal scores by restaurant ID and then dish ID. Return up to three restaurants by default and up to three eligible dishes per restaurant. Return an empty restaurant array when no eligible keyword matches exist.
+
+## Shared eligibility, totals and ETA
+
+SQL filters enforce the profile city, restaurant opening status, diet, allergen exclusions, unit-price cap and ETA before ranking. Jain requires a vegetarian dish marked Jain-friendly. Vegetarian accepts veg, eggetarian accepts veg and egg, and nonveg accepts all three catalogue types. Request diet can only narrow eligibility. `exclude_allergens` adds to saved exclusions. Catalogue tags convey listed allergens only.
+
+Cart totals sum catalogue unit prices multiplied by positive integer quantities. Explicit total and ETA caps include equality. Exceeding the saved default budget flags a need for permission. A per-dish budget match still requires checking the total for the requested quantities.
+
+ETA adds prep time to Haversine straight-line travel using a 6,371 km Earth radius and an assumed 20 km/h delivery speed. Round up to whole minutes. A single-restaurant cart uses the slowest dish ETA for parallel prep. Use saved coordinates when available. Otherwise use these fixed city points.
+
+| City | Latitude | Longitude |
+| --- | ---: | ---: |
+| Bengaluru | 12.9716 | 77.5946 |
+| Mumbai | 19.0760 | 72.8777 |
+| Delhi | 28.6139 | 77.2090 |
+| Hyderabad | 17.3850 | 78.4867 |
+| Chennai | 13.0827 | 80.2707 |
+| Pune | 18.5204 | 73.8567 |
 
 ## Restaurant-scoped menus
 

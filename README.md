@@ -105,3 +105,25 @@ With email confirmation enabled, expect signup HTTP 202 and login HTTP 200 after
 ## License
 
 This project is available under the [MIT License](LICENSE).
+
+### Check restaurant search over MCP
+
+From the repository root, run:
+
+```bash
+npm run check:search
+```
+
+Use your existing Twiggy `.env` and seeded Supabase catalogue. The command builds the app, starts a local server on port 3101, and checks authenticated MCP search and Commerce API parity. It reports timings and response sizes, removes its temporary eval users, and stops its server. The final line is `MCP search checks passed.` on success.
+
+To capture the pinned SQL search benchmark, run `npm run baseline:search`. It saves per-call timings, response sizes and the outbound HTTP audit summary in `evals/results/`. See the [benchmark instructions](evals/results/README.md#sql-search-baseline).
+
+### Local MiniLM catalogue indexing
+
+After migrating and seeding the configured Twiggy Supabase project, install the optional CPU encoder with `make install-embeddings`. On a fresh machine, cache the pinned public checkpoint once with the following command.
+
+```bash
+.twiggy/bin/python -c 'from sentence_transformers import SentenceTransformer; SentenceTransformer("sentence-transformers/all-MiniLM-L6-v2",revision="1110a243fdf4706b3f48f1d95db1a4f5529b4d41",device="cpu")'
+```
+
+Run `npm run index:dishes` to encode changed texts offline and persist their vectors to Supabase. Run `npm run index:dishes -- --verify-refresh` immediately afterward to assert full reuse, test one changed dish in a rolled-back transaction and check model-version invalidation. A warm indexing run skips Python inference. The verification probe deliberately encodes one modified text.

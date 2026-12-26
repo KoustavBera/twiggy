@@ -29,3 +29,10 @@ export const evalOrderingProfileSchema = z.object({
 });
 
 export type OrderingProfile = z.input<typeof storedOrderingProfileSchema>;
+
+export const requestConstraintsSchema = z.strictObject({
+  diet: orderingProfileSchema.shape.diet.optional(),
+  exclude_allergens: orderingProfileSchema.shape.allergens.optional(),
+  max_total: z.number().nonnegative().optional(),
+  max_eta_minutes: z.int().nonnegative().optional(),
+});

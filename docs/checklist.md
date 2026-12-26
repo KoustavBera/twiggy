@@ -55,10 +55,19 @@ Completed work and planned checks. See the [roadmap](roadmap.md) for acceptance 
 - [x] **2.2** Added bearer-authenticated profile reads and updates through the shared commerce service. Store delivery address and coordinates alongside city, diet, allergens and budget in the existing private profile row.
 - [x] **2.2** Added regression coverage for city-only profiles, invalid coordinates and foreign owner fields. Preserved the eval token request and response contract.
 - [x] **2.2** Verified persistence and owner isolation against Twiggy Supabase with `npm run auth:smoke -- http://127.0.0.1:3101 --profiles`. The smoke run removed its temporary accounts.
-- [ ] **2.3** Test shared SQL eligibility, totals and ETA.
-- [ ] **2.4–2.4a** Verify keyword search through MCP and save the SQL-only baseline with zero embedding calls.
-- [ ] **2.4b–2.4c** Document model and storage choices, index all 3,000 dishes and verify reuse and invalidation.
-- [ ] **2.4d–2.4e** Verify exact and filter-only bypass, real semantic retrieval, mixed constraints, deduplication and stable ranking.
+- [x] **2.3** Implemented shared SQL eligibility and ETA, plus quantity-based cart totals with inclusive limits. Documented the ETA assumptions and diet rules.
+- [x] **2.3** Verified SQL filters and ETA against the seeded Supabase catalogue with `node --import tsx scripts/commerce-checks-smoke.ts` in a read-only transaction. `make ci` and `make build` passed.
+- [x] **2.4** Implemented the shared SQL search, normalized keyword matching and weighted ranking. Added typed MCP discovery and an authenticated Commerce API route.
+- [x] **2.4** Verified direct MCP discovery, valid and rejected searches, profile isolation, Commerce API parity and unchanged cart state with `node --import tsx scripts/search-mcp-smoke.ts` against the production build on localhost port 3101. Run `npm run check:search` to build and start the local server automatically. The script reports call times and response sizes and removes its temporary eval users.
+- [x] **2.4a** Pinned the benchmark requests, profiles, ordered result IDs and ranking weights. Added `npm run baseline:search` with a fetch guard and machine-readable MCP measurements.
+- [x] **2.4a** Saved the [verified SQL baseline](../evals/baselines/search-sql-v1.json). Both replays matched all five cases. The guard recorded 24 Supabase Auth fetches and zero other outbound fetch attempts.
+- [x] **2.4b** Pinned MiniLM and verified normalized 384-dimensional output with a local CPU pilot. Applied private pgvector storage to Twiggy Supabase.
+- [x] **2.4b** Verified pgvector cosine lookup with real pilot vectors and rollback of the temporary rows. All ten SQL baseline calls passed with an empty Hugging Face token and zero embedding calls. Hosted inference returned HTTP 402.
+- [x] **2.4c** Locked optional CPU dependencies and tested trusted text generation, content hashes and version invalidation.
+- [x] **2.4c** Verified 3,000 Supabase rows from 633 distinct texts. The rerun reused every vector and wrote zero rows. The refresh probe replaced only D0001, rolled back and verified all original hashes. Changing the version invalidated every match.
+- [x] **2.4d** Implemented deterministic routing and added regression tests for all four routes, retained keywords and negation. MCP reports the selected route and actual SQL source.
+- [x] **2.4d** Verified five guarded calls over MCP with `npm run check:search-routing`. All four routes passed and the audit observed zero embedding or chat-model fetches.
+- [ ] **2.4e** Verify real semantic retrieval, mixed constraints, deduplication and stable ranking.
 - [ ] **2.4f–2.4g** Verify cache reuse across different profiles with fresh eligibility, then test safe, visible SQL fallback.
 - [ ] **2.5–2.5b** Verify full and targeted menus, personalized flags, injection resistance and rejected unsafe adds.
 - [ ] **2.6** Verify deployed discovery directly before checking streaming Genie results and clarification.

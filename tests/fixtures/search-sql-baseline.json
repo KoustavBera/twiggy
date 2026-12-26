@@ -1,0 +1,72 @@
+{
+  "version": "twiggy-sql-search-v1",
+  "ranking": {
+    "keyword": 60,
+    "rating": 15,
+    "spice": 10,
+    "price": 8,
+    "eta": 7,
+    "priceReferenceInr": 500,
+    "etaReferenceMinutes": 60,
+    "defaultRestaurantLimit": 3,
+    "dishesPerRestaurant": 3
+  },
+  "profiles": {
+    "bengaluru": {
+      "city": "Bengaluru",
+      "diet": "veg",
+      "allergens": ["peanut"],
+      "budget": 500
+    },
+    "pune": {
+      "city": "Pune",
+      "diet": "veg",
+      "allergens": ["peanut"],
+      "budget": 500
+    }
+  },
+  "cases": [
+    {
+      "id": "exact-dosa",
+      "profile": "bengaluru",
+      "input": {
+        "query": "mysore, MASALA dosa",
+        "cuisine": "South Indian",
+        "max_total": 343,
+        "min_rating": 4.7,
+        "max_spice": 4,
+        "max_eta_minutes": 40
+      },
+      "expected": [{ "restaurant_id": "R001", "dish_ids": ["D0001", "D0025"] }]
+    },
+    {
+      "id": "filter-only",
+      "profile": "bengaluru",
+      "input": {
+        "cuisine": "South Indian",
+        "min_rating": 4.7,
+        "max_spice": 2,
+        "max_total": 228
+      },
+      "expected": [{ "restaurant_id": "R001", "dish_ids": ["D0009"] }]
+    },
+    {
+      "id": "explicit-cap",
+      "profile": "bengaluru",
+      "input": { "query": "Mysore Masala Dosa Chaat Hub 1", "max_total": 342 },
+      "expected": []
+    },
+    {
+      "id": "missing-paneer-biryani",
+      "profile": "pune",
+      "input": { "query": "paneer biryani", "max_total": 300 },
+      "expected": []
+    },
+    {
+      "id": "descriptive-keywords",
+      "profile": "pune",
+      "input": { "query": "something comforting after work" },
+      "expected": []
+    }
+  ]
+}

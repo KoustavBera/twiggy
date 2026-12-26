@@ -7,7 +7,7 @@ PYTHON := $(UV_PROJECT_ENVIRONMENT)/bin/python
 COMPOSE ?= docker compose
 EVAL_RESULTS_DIR ?= evals/results
 
-.PHONY: doctor venv install-python check-app help setup install env \
+.PHONY: doctor venv install-python install-embeddings check-app help setup install env \
 	dev dev-frontend dev-backend dev-mcp \
 	db-up db-down db-status db-migrate db-seed db-reset \
 	lint format typecheck \
@@ -46,6 +46,11 @@ install-python: venv ## Install from uv.lock via uv pip
 	$(UV) export --locked --no-emit-project --no-header --format requirements-txt > "$$req"; \
 	if [ -s "$$req" ]; then $(UV) pip install --python "$(PYTHON)" -r "$$req"; \
 	else echo "Python tooling uses the standard library only."; fi
+
+install-embeddings: venv ## Install the optional locked CPU encoder for catalogue indexing
+	@set -eu; req=$$(mktemp); trap 'rm -f "$$req"' EXIT; \
+	$(UV) export --locked --extra embeddings --no-emit-project --no-header --format requirements-txt > "$$req"; \
+	$(UV) pip install --python "$(PYTHON)" --index https://download.pytorch.org/whl/cpu --index-strategy unsafe-first-match --require-hashes -r "$$req"
 
 ##@ Development
 

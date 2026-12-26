@@ -4,7 +4,27 @@
 
 Use server configuration to select `RETRIEVAL_MODE=sql` or `RETRIEVAL_MODE=hybrid` behind the same API and MCP contracts. SQL mode never requires embeddings. Hybrid mode must demonstrate a real eligible vector match through deployed MCP. Record fallback separately so a provider outage cannot pass that check. Use deterministic fixtures for offline tests.
 
-Decide the embedding model, dimensions, storage and initial fusion weights during Gate 2. Evaluate pgvector in the existing Supabase database first. Record the choices and versions with the baseline before tuning.
+## Gate 2.4b model and storage
+
+- Use [`sentence-transformers/all-MiniLM-L6-v2`](https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2) at Hub revision `1110a243fdf4706b3f48f1d95db1a4f5529b4d41`. Encode queries and trusted catalogue fields with the same model and normalized 384-dimensional outputs. MiniLM uses ordinary input text without E5 prefixes. The pilot covers English and food names. Hinglish quality still needs evaluation.
+- Store vectors in Supabase pgvector as `extensions.vector(384)` in `twiggy_private.dish_embeddings`. Keep one row per original dish ID and model version, plus the input hash for change detection. The table has RLS and a foreign key to the dish. Start with exact cosine distance for the 3,000-dish catalogue. Evaluate an approximate index only if Gate 4 measurements warrant it.
+- Treat the model revision, encoding template and inference runtime as part of the indexing version. Do not mix vectors from different configurations. Keep profile data, addresses and restaurant descriptions out of embedding inputs.
+- The local CPU pilot used cached weights with Sentence Transformers 5.7.0. For “crispy south indian masala dosa”, the score was 0.571 for Mysore Masala Dosa and 0.469 for Chettinad Chicken. Supabase pgvector 0.8.2 returned those dishes in the same order and the transaction rolled back both pilot rows. Run `node --import tsx scripts/dish-vector-smoke.ts` for the reproducible storage check. Pass a JSON file with `query`, `first` and `second` MiniLM vectors to replay the real-model check. This pilot covers two dishes.
+- Hosted Hugging Face returned HTTP 402 and requested billing verification or prepaid credits. Hosted latency, response compatibility with local embeddings and the production provider remain to be verified before vector retrieval goes live. The existing SQL mode has no embedding dependency.
+
+### Gate 2.4c catalogue indexing
+
+The `dish-v1` template combines dish name, cuisine, veg type, Jain-friendly flag and spice level. Price, availability, allergen tags and restaurant prose stay outside the embedding text. SQL enforces eligibility on each search. The encoder groups identical texts for CPU inference, then stores a vector under every original dish ID. SHA-256 of the text identifies content changes. The model ID, pinned revision, Sentence Transformers runtime and template version identify the vector space. A new version creates a separate set of rows.
+
+The indexer takes a transaction-scoped advisory lock and rechecks hashes before writing batches. Verification runs before commit. See the [setup and verification commands](../../README.md#local-minilm-catalogue-indexing).
+
+Select initial fusion weights during hybrid integration and record them before tuning.
+
+### Gate 2.4d query routing
+
+Hybrid mode classifies the query before retrieval. The router normalizes case, accents and punctuation with the keyword tokenizer. It protects dish, restaurant and cuisine phrases from the full source catalogue, so an empty eligible result cannot change the route. Missing query text selects filter-only. Catalogue labels, ordinary keywords, negated requests and unrecognized text select exact. The initial descriptive vocabulary is comforting, cozy, filling, hearty, light and refreshing. A descriptive query selects semantic when only request framing remains. Named phrases and other remaining terms select mixed and are retained as required keywords. Structured constraints apply on all routes.
+
+The MCP result includes the hybrid route and actual retrieval source in `_meta["twiggy/retrieval"]`. Gate 2.4d returns SQL keyword results for every route. Gate 2.4e connects semantic and mixed routes to vector retrieval. Run `npm run check:search-routing` to verify classification through MCP and audit outbound fetches.
 
 Exact catalogue requests benefit from predictable keyword matches. Descriptive requests may express preferences that never appear in dish names. Use one MCP search tool with structured filters and optional query text. Route inside the shared search service so all clients benefit without an extra LLM decision.
 

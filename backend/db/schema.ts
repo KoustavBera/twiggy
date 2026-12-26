@@ -5,11 +5,14 @@ import {
   integer,
   jsonb,
   pgSchema,
+  primaryKey,
   text,
   timestamp,
   uuid,
+  vector,
 } from "drizzle-orm/pg-core";
 import type { z } from "zod";
+import { embeddingModel } from "../contracts/embedding";
 import type { cartSnapshotSchema } from "../contracts/gate1";
 import type { OrderingProfile } from "../contracts/profile";
 
@@ -71,4 +74,17 @@ export const dishes = privateSchema.table(
     rating: doublePrecision().notNull(),
   },
   (table) => [index("dishes_restaurant_id_idx").on(table.restaurant_id)],
+);
+
+export const dishEmbeddings = privateSchema.table(
+  "dish_embeddings",
+  {
+    dish_id: text()
+      .notNull()
+      .references(() => dishes.id, { onDelete: "cascade" }),
+    model_version: text().notNull(),
+    input_hash: text().notNull(),
+    embedding: vector({ dimensions: embeddingModel.dimensions }).notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.dish_id, table.model_version] })],
 );
