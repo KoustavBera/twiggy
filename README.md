@@ -138,3 +138,20 @@ GENIE_MCP_URL=https://twiggy-iota-nine.vercel.app/mcp PORT=3101 make dev
 ```
 
 Open the local app on port 3101 and sign in with a verified Twiggy account. Users without a profile can save a city, diet, budget and allergen exclusions in the chat screen. In a separate terminal, run `npm run check:genie` to check deployed discovery, a grounded streaming search and the standalone clarification. It uses a temporary eval identity and removes it after the run. Use `-- --discover-only` to check only the deployed MCP tools.
+
+### Multi-turn recommendation check before Gate 2.7
+
+Use the configured Twiggy Supabase project with a seeded catalogue and Groq access. Run both endpoints from the same build. In one terminal run
+
+```sh
+make build
+GENIE_MCP_URL=http://127.0.0.1:3101/mcp RETRIEVAL_MODE=sql npm start -- --hostname 127.0.0.1 --port 3101
+```
+
+In another terminal run
+
+```sh
+GENIE_MCP_URL=http://127.0.0.1:3101/mcp npm run check:genie -- --recommendations
+```
+
+The live check provisions one temporary Bengaluru eval identity and removes it in cleanup. It checks direct MCP search and menu results first, then replays three independent text histories with actual streamed assistant replies. Turn starts are spaced at least 42 seconds apart for the provider quota. This delay applies only to the test. Allow about eight minutes. A missing fresh search fails the check even if an earlier recommendation appears correct. See [the roadmap](docs/roadmap.md) for current failures.

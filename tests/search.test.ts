@@ -64,3 +64,39 @@ test("SQL ranking matches the pinned benchmark configuration", async () => {
   const { sqlRanking } = await import("../backend/commerce/search-ranking");
   assert.deepEqual(sqlRanking, baseline.ranking);
 });
+
+test("food preferences are independent of eligibility and name keywords", () => {
+  const filters = {
+    min_spice: 4,
+    dish_type: "nonveg",
+    max_total: 299,
+    preference: "smoky and tangy",
+  };
+  assert.deepEqual(searchArgumentsSchema.parse(filters), filters);
+  for (const bad of [
+    { min_spice: 6 },
+    { min_spice: -1 },
+    { dish_type: "jain" },
+    { preference: " " },
+    { sort_by: "unknown" },
+  ]) {
+    assert.equal(searchArgumentsSchema.safeParse(bad).success, false);
+  }
+});
+
+test("explicit price and ETA ordering take precedence over popularity", () => {
+  const rows = [
+    dish,
+    { ...dish, dish_id: "D0002", restaurant_rating: 1, price: 50 },
+    { ...dish, dish_id: "D0003", restaurant_rating: 1, eta_minutes: 10 },
+  ];
+  for (const [sort_by, id] of [
+    ["price", "D0002"],
+    ["eta", "D0003"],
+  ] as const) {
+    assert.equal(
+      rankSearchResults(rows, { sort_by }).restaurants[0].dishes[0].id,
+      id,
+    );
+  }
+});

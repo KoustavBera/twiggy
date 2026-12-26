@@ -49,7 +49,9 @@ export async function searchRestaurants(
   const { diet, exclude_allergens, max_total, max_eta_minutes, ...options } =
     searchArgumentsSchema.parse(input);
   const routing =
-    mode === "hybrid" ? routeSearchQuery(options.query) : undefined;
+    mode === "hybrid"
+      ? routeSearchQuery(options.query, options.preference)
+      : undefined;
   const connection =
     scope?.connection ?? openDatabase(process.env.DATABASE_URL);
   const { db, close } = connection;
@@ -96,6 +98,12 @@ export async function searchRestaurants(
           options.min_rating === undefined
             ? undefined
             : gte(restaurants.rating, options.min_rating),
+          options.dish_type === undefined
+            ? undefined
+            : eq(dishes.veg_type, options.dish_type),
+          options.min_spice === undefined
+            ? undefined
+            : gte(dishes.spice_level, options.min_spice),
           options.max_spice === undefined
             ? undefined
             : lte(dishes.spice_level, options.max_spice),
@@ -106,7 +114,9 @@ export async function searchRestaurants(
       routing && "requiredKeywords" in routing
         ? (routing.requiredKeywords ?? [])
         : [];
-    const query = options.query;
+    const query = options.preference
+      ? [options.query, options.preference].filter(Boolean).join(" ")
+      : options.query;
     if (!query || (route !== "semantic" && route !== "mixed")) {
       const results = rankSearchResults(
         candidateSchema.array().parse(await eligibleRows),
@@ -126,22 +136,24 @@ export async function searchRestaurants(
       ]);
     const rows = candidateSchema.array().parse(rawRows);
     const eligible =
-      route === "mixed" ? filterMixedCandidates(rows, requiredKeywords) : rows;
+      route === "mixed" && !options.preference
+        ? filterMixedCandidates(rows, requiredKeywords)
+        : rows;
     const keywordOptions =
       route === "mixed"
         ? { ...options, query: requiredKeywords.join(" ") }
         : options;
-    const keyword = rankKeywordCandidates(eligible, keywordOptions).slice(
-      0,
-      30,
-    );
-    if (!eligible.length) {
+    const ranked = rankKeywordCandidates(eligible, keywordOptions);
+    const keyword = ranked.slice(0, 30);
+    if (!(options.preference ? ranked : eligible).length) {
       return {
         results: searchResultsSchema.parse({ restaurants: [] }),
         retrieval: { route, source: "sql", cache, embedding_calls },
       };
     }
-    const byId = new Map(eligible.map((row) => [row.dish_id, row]));
+    const byId = new Map(
+      (options.preference ? ranked : eligible).map((row) => [row.dish_id, row]),
+    );
     let nearest: { id: string }[] = [];
     if (embedding) {
       const distance = sql<number>`${dishEmbeddings.embedding}
@@ -164,7 +176,7 @@ export async function searchRestaurants(
       return row ? [row] : [];
     });
     const results = vector.length
-      ? mergeHybridResults(keyword, vector, options.limit)
+      ? mergeHybridResults(keyword, vector, options.limit, options.sort_by)
       : rankSearchResults(eligible, keywordOptions);
     const retrieval = vector.length
       ? { route, source: "hybrid", cache, embedding_calls }

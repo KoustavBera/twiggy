@@ -70,6 +70,14 @@ Each checkbox is a small deliverable with an observable check. Complete gates 1�
   - Targeted exclusions verified through MCP. The direct cart write check awaits `add_to_cart` in 2.7.
 - [x] **2.6** Connect a minimal streaming Genie chat to the deployed MCP endpoint. Run one real Groq turn and one ambiguous request. Verify search results against tool records and exactly one clarification for “something nice.”
   - Verified deployed MCP discovery and direct search first. The local Genie production build streamed a grounded search with the configured Groq model and asked one question with zero tool calls for “Something nice.” Captured 129 and 18 text deltas across the two turns. The browser flow passed with synthetic responses.
+- [ ] **2.6a** Require fresh MCP results on actionable refinements before proceeding to 2.7. See [ADR 007](adr/007-recommendation-filters.md) and the [live check](../README.md#multi-turn-recommendation-check-before-gate-27).
+  - 26 December 2026, local production build, SQL, Supabase, Groq `qwen/qwen3.8-27b`, v2 prompt, Bengaluru nonveg profile with no excluded tags. Direct authenticated search and targeted R001 menu passed for heat 4–5, nonveg only, caps ₹299 and ₹400. Offline CI and build passed.
+  - Live replay of 10 turns passed 3/3 initial searches, 1/6 refinements and 1/1 acknowledgment call-count check. No fresh lookup on “under 300”, “non veg”, “400”, the heat ceiling or dairy exclusion. The fastest-meals refinement to meat did call MCP. The acknowledgment repeated old dish details despite making no call. The suite failed. No deployment or parallel vector comparison.
+  - Follow the [four-phase Genie migration](genie-migration.md) under [ADR 008](adr/008-genie-orchestration.md). Record live evidence below each step.
+  - [ ] Phase 1 — Verify direct MCP and one complete LangGraph.js turn.
+  - [ ] Phase 2 — Pass the ten-turn replay with thread state and Mem0 disabled.
+  - [ ] Phase 3 — Verify opt-in Mem0 recall, overrides, isolation and fallback.
+  - [ ] Phase 4 — Verify unfamiliar conversations and record the release decision.
 - [ ] **2.7** Add add_to_cart and extend view_cart. Exercise valid additions, invalid quantities, unsafe dishes and a closed restaurant. Verify live cart contents, totals and isolation after reload.
 - [ ] **2.7a** Verify [view_cart](adr/004-view-cart.md) accepts empty arguments and shares the mutation response schema. Simulate a closure, unavailable dish and changed dietary restriction separately. Each read returns a specific warning and `can_checkout: false` while preserving items and revision.
 - [ ] **2.7b** Trace add → displayed total → preview. Expect zero intervening view_cart calls. Verify preview independently catches a newly closed restaurant.

@@ -1,3 +1,4 @@
+import { searchResultsSchema } from "../../../backend/contracts/search";
 import { createGroq } from "@ai-sdk/groq";
 import { ToolLoopAgent, stepCountIs } from "ai";
 import { verifyBearer } from "../../../backend/auth/bearer";
@@ -8,7 +9,7 @@ import {
   toGenieMessages,
 } from "../../../backend/genie/chat-input";
 import { connectGenieMcp, genieToolSchemas } from "../../../backend/genie/mcp";
-import { genieInstructions } from "../../../prompts/genie-v1";
+import { genieInstructions } from "../../../prompts/genie-v2";
 
 export const runtime = "nodejs";
 export const maxDuration = 60;
@@ -65,10 +66,24 @@ export async function POST(request: Request) {
         process.env.MODEL_NAME?.trim() || "openai/gpt-oss-120b",
       ),
       instructions: genieInstructions,
+      temperature: 0,
       tools,
+      prepareStep: ({ steps }) => {
+        const results = steps.at(-1)?.toolResults;
+        if (results?.length === 1) {
+          const result = results[0];
+          if (
+            result.toolName === "search_restaurants" &&
+            searchResultsSchema.safeParse(result.output).data?.restaurants
+              .length
+          )
+            return { activeTools: [] };
+        }
+        return {};
+      },
       stopWhen: stepCountIs(4),
       maxOutputTokens: 1000,
-      maxRetries: 0,
+      maxRetries: 2,
     });
     const result = await agent.stream({
       messages: toGenieMessages(input.data.messages),

@@ -8,13 +8,45 @@ export const searchArgumentsSchema = requestConstraintsSchema.extend({
   max_eta_minutes: requestConstraintsSchema.shape.max_eta_minutes.describe(
     "Maximum estimated delivery time in minutes",
   ),
+  diet: requestConstraintsSchema.shape.diet.describe(
+    "Eligibility restriction only. nonveg permits all types. Use dish_type to request only one type.",
+  ),
+  dish_type: z
+    .enum(["veg", "egg", "nonveg"])
+    .optional()
+    .describe(
+      "Exact dish type requested, intersected with saved diet. Use nonveg for meat or fish only.",
+    ),
+  min_spice: z
+    .int()
+    .min(0)
+    .max(5)
+    .optional()
+    .describe("Inclusive minimum heat on a 0 to 5 scale. Use 4 for high heat."),
+  sort_by: z
+    .enum(["price", "eta"])
+    .optional()
+    .describe(
+      "Lowest price or fastest delivery first, without imposing an arbitrary cap",
+    ),
+  preference: z
+    .string()
+    .trim()
+    .min(1)
+    .max(160)
+    .optional()
+    .describe(
+      "Optional soft food description for semantic ranking only, never a verified attribute. Omit when structured fields express the request.",
+    ),
   query: z
     .string()
     .trim()
     .min(1)
     .max(160)
     .optional()
-    .describe("Keywords from dish, restaurant or cuisine names"),
+    .describe(
+      "Required literal name keywords only. Omit for filter-only searches. Never include preferences, dish type, heat, price or timing.",
+    ),
   cuisine: z.string().trim().min(1).max(80).optional(),
   min_rating: z
     .number()
@@ -74,3 +106,15 @@ export const searchResultsSchema = z.strictObject({
 });
 
 export type SearchArguments = z.input<typeof searchArgumentsSchema>;
+
+// Only display bounded, typed values in the browser trace. Free text can
+// contain personal data copied from the conversation.
+export function searchTrace(input: unknown) {
+  const parsed = searchArgumentsSchema.safeParse(input);
+  if (!parsed.success) return;
+  const filters = { ...parsed.data };
+  delete filters.query;
+  delete filters.preference;
+  delete filters.cuisine;
+  return filters;
+}

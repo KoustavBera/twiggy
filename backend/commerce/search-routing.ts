@@ -49,7 +49,16 @@ const contextPhrases = [
   ["for", "breakfast"],
 ];
 
-export function routeSearchQuery(query?: string) {
+export function routeSearchQuery(query?: string, preference?: string) {
+  // New clients separate soft descriptions from literal names. Keep the legacy
+  // query-only router for compatibility with existing clients.
+  if (preference) {
+    if (!query) return { route: "semantic", requiredKeywords: [] } as const;
+    const requiredKeywords = searchWords(query);
+    return requiredKeywords.length
+      ? ({ route: "mixed", requiredKeywords } as const)
+      : ({ route: "exact" } as const);
+  }
   if (!query) return { route: "filter-only" } as const;
   const words = searchWords(query);
   if (

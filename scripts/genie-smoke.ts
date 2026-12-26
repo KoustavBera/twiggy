@@ -1,3 +1,5 @@
+import { setTimeout as delay } from "node:timers/promises";
+import { menuResultsSchema } from "../backend/contracts/menu";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { parseEnv } from "node:util";
@@ -8,6 +10,9 @@ import { searchResultsSchema } from "../backend/contracts/search";
 import { resolveGenieMcpUrl } from "../backend/genie/chat-input";
 import { connectGenieMcp, genieToolSchemas } from "../backend/genie/mcp";
 
+import conversations from "../evals/datasets/recommendations.json";
+import type { SearchArguments } from "../backend/contracts/search";
+const recommendations = process.argv.includes("--recommendations");
 const mcpUrl = resolveGenieMcpUrl({
   GENIE_MCP_URL:
     process.env.GENIE_MCP_URL ?? "https://twiggy-iota-nine.vercel.app/mcp",
@@ -42,12 +47,10 @@ function jsonPost(url: string | URL, body: object, token?: string) {
   });
 }
 
-async function chat(token: string, prompt: string) {
-  const response = await jsonPost(
-    chatUrl,
-    { messages: [{ role: "user", parts: [{ type: "text", text: prompt }] }] },
-    token,
-  );
+type History = { role: string; parts: { type: string; text: string }[] }[];
+async function chat(token: string, prompt: string, history: History = []) {
+  history.push({ role: "user", parts: [{ type: "text", text: prompt }] });
+  const response = await jsonPost(chatUrl, { messages: history }, token);
   assert.equal(response.status, 200);
   assert.match(
     response.headers.get("content-type") ?? "",
@@ -83,7 +86,9 @@ async function chat(token: string, prompt: string) {
   console.log(
     `${stage}: ${deltas.length} text deltas, first chunk ${firstChunkMs} ms, ${Buffer.byteLength(raw)} bytes`,
   );
-  return { events, text: deltas.map((event) => event.delta).join("") };
+  const text = deltas.map((event) => event.delta).join("");
+  history.push({ role: "assistant", parts: [{ type: "text", text }] });
+  return { events, text };
 }
 
 async function run() {
@@ -98,8 +103,8 @@ async function run() {
   stage = "eval profile provisioning";
   const provision = await jsonPost(new URL("/api/eval/token", mcpUrl), {
     city: "Bengaluru",
-    diet: "veg",
-    allergens: ["peanut"],
+    diet: recommendations ? "nonveg" : "veg",
+    allergens: recommendations ? [] : ["peanut"],
     budget: 500,
   });
   assert.equal(provision.status, 200);
@@ -109,7 +114,7 @@ async function run() {
   const userId = data.user.id;
 
   try {
-    stage = "deployed MCP discovery";
+    stage = "MCP discovery";
     const mcp = await connectGenieMcp(mcpUrl, token);
     try {
       const listed = await mcp.listTools();
@@ -123,6 +128,46 @@ async function run() {
       const tools = mcp.toolsFromDefinitions(listed, {
         schemas: genieToolSchemas,
       });
+      if (recommendations) {
+        stage = "direct MCP recommendation filters";
+        for (const max_total of [299, 400]) {
+          const filters = {
+            min_spice: 4,
+            dish_type: "nonveg" as const,
+            max_total,
+          };
+          const result = searchResultsSchema.parse(
+            await tools.search_restaurants.execute(filters),
+          );
+          const dishes = result.restaurants.flatMap((r) => r.dishes);
+          assert.ok(
+            dishes.length &&
+              dishes.every(
+                (d) =>
+                  d.veg_type === "nonveg" &&
+                  d.spice_level >= 4 &&
+                  d.price <= max_total,
+              ),
+          );
+          const menu = menuResultsSchema.parse(
+            await tools.get_menu.execute({
+              ...filters,
+              restaurant_id: "R001",
+            }),
+          );
+          assert.ok(menu.dishes.some((d) => d.id === "D0002"));
+          assert.ok(
+            menu.dishes.every(
+              (d) =>
+                d.eligible &&
+                d.veg_type === "nonveg" &&
+                d.spice_level >= 4 &&
+                d.price <= max_total,
+            ),
+          );
+          console.log("Verified direct search and menu at", max_total);
+        }
+      }
       const direct = searchResultsSchema.parse(
         await tools.search_restaurants.execute({
           query: "Mysore Masala Dosa",
@@ -135,7 +180,7 @@ async function run() {
         ),
       );
       console.log(
-        "Deployed MCP exposes all three read tools and returns a real Mysore Masala Dosa match.",
+        "MCP exposes all three read tools and returns a real Mysore Masala Dosa match.",
       );
     } finally {
       await mcp.close();
@@ -147,6 +192,77 @@ async function run() {
     const unauthenticated = await jsonPost(chatUrl, { messages: [] });
     assert.equal(unauthenticated.status, 401);
 
+    if (recommendations) {
+      let failures = 0;
+      let nextTurn = 0;
+      for (const [index, conversation] of conversations.entries()) {
+        const history: History = [];
+        for (const [turn, pair] of conversation.entries()) {
+          const [prompt, expected] = pair as [string, SearchArguments | null];
+          stage = "conversation " + (index + 1) + " turn " + (turn + 1);
+          await delay(Math.max(0, nextTurn - Date.now()));
+          nextTurn = Date.now() + 42000;
+          const { events, text } = await chat(token, prompt, history);
+          const calls = events.filter((e) => e.type === "tool-input-available");
+          const search = calls.at(-1);
+          console.log(prompt, search?.input, text.slice(0, 140));
+          try {
+            if (!expected) {
+              assert.equal(calls.length, 0);
+              continue;
+            }
+            assert.equal(search?.toolName, "search_restaurants");
+            const args = search.input;
+            for (const [key, value] of Object.entries(expected)) {
+              if (key === "dish_type" && value === "veg" && args.diet === "veg")
+                continue;
+              assert.deepEqual(args[key], value, key);
+            }
+            assert.ok(!args.query && !args.cuisine);
+            const output = events.find(
+              (e) =>
+                e.type === "tool-output-available" &&
+                e.toolCallId === search.toolCallId,
+            );
+            const { restaurants } = searchResultsSchema.parse(output.output);
+            const dishes = restaurants.flatMap((r) => r.dishes);
+            assert.ok(dishes.length > 0, "false negative");
+            for (const d of dishes) {
+              assert.ok(
+                d.price <= (expected.max_total ?? Infinity) &&
+                  d.spice_level >= (expected.min_spice ?? 0) &&
+                  d.spice_level <= (expected.max_spice ?? 5) &&
+                  (!expected.dish_type || expected.dish_type === d.veg_type) &&
+                  !d.allergens.some((a) =>
+                    expected.exclude_allergens?.includes(a),
+                  ),
+              );
+            }
+            assert.ok(
+              restaurants.some(
+                (r) =>
+                  text.includes(r.name) &&
+                  r.dishes.some(
+                    (d) =>
+                      text.includes(d.name) && text.includes(String(d.price)),
+                  ),
+              ),
+              "grounding",
+            );
+          } catch (error) {
+            failures++;
+            console.error(
+              stage,
+              "failed",
+              error instanceof Error ? error.message.slice(0, 100) : "check",
+            );
+          }
+        }
+      }
+      assert.equal(failures, 0);
+      console.log("Multi-turn recommendations passed");
+      return;
+    }
     stage = "grounded Groq search";
     const search = await chat(
       token,

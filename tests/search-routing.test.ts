@@ -37,3 +37,15 @@ test("detects descriptive and mixed searches and preserves the required keywords
   });
   assert.equal(routeSearchQuery("not light").route, "exact");
 });
+
+test("explicit descriptions need no vocabulary list and preserve literal names", () => {
+  assert.deepEqual(routeSearchQuery(undefined, "smoky and tangy"), {
+    route: "semantic",
+    requiredKeywords: [],
+  });
+  assert.deepEqual(routeSearchQuery("Mysore Dosa", "crisp edges"), {
+    route: "mixed",
+    requiredKeywords: ["mysore", "dosa"],
+  });
+  assert.equal(routeSearchQuery("!!!", "crisp edges").route, "exact");
+});

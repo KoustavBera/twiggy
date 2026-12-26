@@ -77,3 +77,59 @@ test("normalizes configured MCP URLs and rejects unsafe origins", () => {
     assert.throws(() => resolveGenieMcpUrl({ GENIE_MCP_URL: value }));
   }
 });
+
+test("search trace shows structured constraints and excludes credentials and free text", async () => {
+  const { searchTrace } = await import("../backend/contracts/search");
+  assert.deepEqual(
+    searchTrace({
+      query: "private text",
+      preference: "private",
+      min_spice: 4,
+      dish_type: "nonveg",
+      max_total: 299,
+    }),
+    { min_spice: 4, dish_type: "nonveg", max_total: 299 },
+  );
+  assert.equal(searchTrace({ token: "secret" }), undefined);
+});
+
+test("Genie grounds its reply in one read and never presents a failed read as empty", async () => {
+  const { runGenieTurn } = await import("../backend/genie/graph");
+  const signal = new AbortController().signal;
+  const messages = [{ role: "user" as const, content: "Find spicy food" }];
+  const calls: unknown[] = [];
+  const runtime = {
+    decide: async () => ({ action: "search_restaurants", input: { min_spice: 4 } }),
+    tools: {
+      search_restaurants: async (input: unknown, actualSignal: AbortSignal) => {
+        calls.push(input);
+        assert.equal(actualSignal, signal);
+        return {
+          restaurants: [{ id: "R123", name: "Test Kitchen", city: "Bengaluru", cuisine: "Indian", rating: 4, dishes: [{ id: "D0123", name: "Pepper Dosa", price: 150, eta_minutes: 20, spice_level: 4, veg_type: "veg", jain_friendly: false, allergens: [] }] }],
+        };
+      },
+      get_menu: async () => assert.fail("Unexpected menu read"),
+      view_cart: async () => assert.fail("Unexpected cart read"),
+    },
+  };
+  const { text } = await runGenieTurn(messages, runtime, signal);
+  assert.match(text, /Pepper Dosa.*Test Kitchen.*₹150/);
+  assert.deepEqual(calls, [{ min_spice: 4 }]);
+
+  const clarification = await runGenieTurn(messages, {
+    ...runtime,
+    decide: async () => ({ action: "clarify", topic: "food" }),
+  }, signal);
+  assert.match(clarification.text, /\?$/);
+  assert.equal(calls.length, 1);
+
+  await assert.rejects(
+    runGenieTurn(messages, {
+      ...runtime,
+      tools: {
+        ...runtime.tools,
+        search_restaurants: async () => ({ isError: true, content: [] }),
+      },
+    }, signal),
+  );
+});

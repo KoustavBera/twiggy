@@ -1,5 +1,6 @@
 "use client";
 
+import { searchTrace } from "../backend/contracts/search";
 import { useChat } from "@ai-sdk/react";
 import { DefaultChatTransport, getToolName, isToolUIPart } from "ai";
 import { useState, type FormEvent } from "react";
@@ -81,7 +82,18 @@ function Conversation({ token }: { token: string }) {
                         : "running"}
                   </summary>
                   {part.state === "output-available" && !failed && (
-                    <pre>{JSON.stringify(part.output, null, 2)}</pre>
+                    <pre>
+                      {JSON.stringify(
+                        label === "search_restaurants"
+                          ? {
+                              filters: searchTrace(part.input),
+                              results: part.output,
+                            }
+                          : part.output,
+                        null,
+                        2,
+                      )}
+                    </pre>
                   )}
                   {failed && <p>Tool request failed.</p>}
                 </details>

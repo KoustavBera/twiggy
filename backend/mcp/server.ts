@@ -52,7 +52,7 @@ export async function serveMcp(
     "search_restaurants",
     {
       description:
-        "Find eligible restaurants and dishes in your profile city. Use query keywords or structured filters. Allergen tags reflect catalogue listings.",
+        "Find eligible restaurants and dishes in your profile city. Search immediately with any actionable preference. Use structured filters alone unless a specific dish or venue is named. Separate soft descriptions into preference. Allergen tags reflect catalogue listings.",
       inputSchema: searchArgumentsSchema,
       outputSchema: searchResultsSchema,
       annotations: { readOnlyHint: true },

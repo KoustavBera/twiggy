@@ -20,9 +20,13 @@ Preserve the brief's eight tool names, typed input and output requirements, toke
 
 ## Genie chat
 
+**Planned change** — [ADR 008](adr/008-genie-orchestration.md) moves only the Genie client to LangGraph.js and optional Mem0 personalization. See the [four-phase implementation plan](genie-migration.md). The following describes the current implementation.
+
 The browser signs in through the existing password endpoint and keeps its bearer in memory for the chat session. A new user can save a city-only ordering profile before chatting. `POST /api/chat` verifies the bearer, connects to the configured Streamable HTTP MCP server with that identity, and only exposes the discovered read tools `search_restaurants`, `get_menu` and `view_cart` with validated contracts. The browser sends text history and displays the AI SDK stream with expandable tool results.
 
-Genie runs a four-step ToolLoopAgent with the server-configured Groq model and the versioned prompt in `prompts/genie-v1.ts`. The prompt requires current tool evidence for recommendations and one clarification when the user provides no actionable preference. Tool discovery and inference use the configured server endpoints. Request input cannot override the provider, identity or MCP target.
+Genie runs a four-step ToolLoopAgent with the server-configured Groq model and the versioned prompt in `prompts/genie-v2.ts`. The prompt requires current tool evidence for recommendations and one clarification when the user provides no actionable preference. Tool discovery and inference use the configured server endpoints. Request input cannot override the provider, identity or MCP target.
+
+See [ADR 007](adr/007-recommendation-filters.md) for dish filters and the open follow-up issue. The UI displays validated structured search filters alongside results and excludes free-text inputs. It sends only the last 24 messages as text. No server-side search state persists across turns.
 
 ## Ordering profiles
 

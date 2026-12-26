@@ -1,0 +1,38 @@
+[
+  [
+    ["something spicy", { "min_spice": 4 }],
+    ["under 300", { "min_spice": 4, "max_total": 299 }],
+    ["non veg", { "min_spice": 4, "max_total": 299, "dish_type": "nonveg" }],
+    ["ok", null],
+    ["400", { "min_spice": 4, "max_total": 400, "dish_type": "nonveg" }]
+  ],
+  [
+    [
+      "I want the cheapest vegetarian options",
+      { "sort_by": "price", "dish_type": "veg" }
+    ],
+    [
+      "keep the heat at 2 or below",
+      { "sort_by": "price", "dish_type": "veg", "max_spice": 2 }
+    ],
+    [
+      "also exclude dairy",
+      {
+        "sort_by": "price",
+        "dish_type": "veg",
+        "max_spice": 2,
+        "exclude_allergens": ["dairy"]
+      }
+    ]
+  ],
+  [
+    [
+      "Show me the fastest meals, no more than ₹350",
+      { "sort_by": "eta", "max_total": 350 }
+    ],
+    [
+      "only meat dishes please",
+      { "sort_by": "eta", "max_total": 350, "dish_type": "nonveg" }
+    ]
+  ]
+]

@@ -29,6 +29,7 @@
     "@ai-sdk/groq": "^3.0.86",
     "@ai-sdk/mcp": "^1.0.110",
     "@ai-sdk/react": "^3.0.356",
+    "@langchain/langgraph": "^1.8.2",
     "@modelcontextprotocol/sdk": "^1",
     "@supabase/supabase-js": "^2",
     "ai": "^6.0.353",

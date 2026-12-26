@@ -100,6 +100,16 @@ function groupRankedDishes(
   return { restaurants: [...groups.values()] };
 }
 
+function comparePreference(
+  a: SearchCandidate,
+  b: SearchCandidate,
+  sort?: SearchArguments["sort_by"],
+) {
+  if (sort === "price") return a.price - b.price;
+  if (sort === "eta") return a.eta_minutes - b.eta_minutes;
+  return 0;
+}
+
 function compareIds(a: SearchCandidate, b: SearchCandidate) {
   return (
     a.restaurant_id.localeCompare(b.restaurant_id) ||
@@ -119,7 +129,12 @@ export function rankKeywordCandidates(
       const score = scoreCandidate(row, terms, options.preferred_spice);
       return score === null ? [] : [{ row, score }];
     })
-    .sort((a, b) => b.score - a.score || compareIds(a.row, b.row))
+    .sort(
+      (a, b) =>
+        comparePreference(a.row, b.row, options.sort_by) ||
+        b.score - a.score ||
+        compareIds(a.row, b.row),
+    )
     .map(({ row }) => row);
 }
 
@@ -151,6 +166,7 @@ export function mergeHybridResults(
   keyword: readonly SearchCandidate[],
   vector: readonly SearchCandidate[],
   limit?: number,
+  sort?: SearchArguments["sort_by"],
 ) {
   const scores = new Map<string, { row: SearchCandidate; score: number }>();
   for (const candidates of [keyword, vector]) {
@@ -164,7 +180,10 @@ export function mergeHybridResults(
     }
   }
   const ranked = [...scores.values()].sort(
-    (a, b) => b.score - a.score || compareIds(a.row, b.row),
+    (a, b) =>
+      comparePreference(a.row, b.row, sort) ||
+      b.score - a.score ||
+      compareIds(a.row, b.row),
   );
   return groupRankedDishes(
     ranked.map(({ row }) => row),
