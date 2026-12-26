@@ -2,17 +2,18 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { parseEnv } from "node:util";
 import { createClient } from "@supabase/supabase-js";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { parseGate1BackendEnv } from "../backend/config/env";
 import {
   cartSnapshotSchema,
   emptyCart,
   evalTokenResponseSchema,
 } from "../backend/contracts/gate1";
+import { orderPreviewSchema } from "../backend/contracts/preview";
 import { menuResultsSchema } from "../backend/contracts/menu";
 import { loadCatalogue } from "../backend/db/catalogue";
 import { migrationDatabase } from "../backend/db/migration-target";
-import { carts, profiles } from "../backend/db/schema";
+import { carts, orderPreviews, profiles } from "../backend/db/schema";
 
 const origin = new URL(process.argv[2] ?? "http://127.0.0.1:3102");
 assert.ok(origin.protocol === "http:" && origin.hostname === "127.0.0.1");
@@ -136,6 +137,305 @@ async function run() {
       toolSchema("view_cart").outputSchema,
     );
     assert.deepEqual(await view(token), emptyCart);
+
+    if (process.argv.includes("--update")) {
+      const inventory = toolSchema("update_cart");
+      assert.deepEqual(inventory.inputSchema.properties.action.enum, [
+        "set_quantity",
+        "remove",
+        "swap",
+        "clear",
+      ]);
+      assert.deepEqual(
+        inventory.outputSchema,
+        toolSchema("add_to_cart").outputSchema,
+      );
+
+      const edit = async (args: object) =>
+        cartSnapshotSchema.parse(await success(token, "update_cart", args));
+      async function denied(
+        args: object,
+        code?: string,
+        tool = "update_cart",
+        bearer = token,
+      ) {
+        const reply = await call(bearer, tool, args);
+        assert.ok(reply.error || reply.result?.isError);
+        if (code)
+          assert.equal(reply.result?._meta?.["twiggy/cart_error"]?.code, code);
+        return reply.result?._meta?.["twiggy/cart_error"];
+      }
+      const sourceDish = "D0001";
+      const replacement = "D0009";
+      const baseCap = 1800;
+
+      step = "malformed updates are rejected";
+      for (const args of [
+        { action: "set_quantity", dish_id: sourceDish },
+        { action: "set_quantity", dish_id: sourceDish, quantity: 0 },
+        { action: "remove", dish_id: sourceDish, quantity: 1 },
+        {
+          action: "swap",
+          dish_id: sourceDish,
+          replacement_dish_id: sourceDish,
+        },
+        { action: "swap", dish_id: sourceDish },
+        { action: "clear", user_id: second.userId },
+        { action: "clear", dish_id: sourceDish },
+        { action: "update", dish_id: sourceDish },
+      ])
+        await denied(args);
+
+      step = "original add, concurrent absolute set, and stale preview";
+      const initial = await add(token, {
+        dish_id: sourceDish,
+        quantity: 1,
+        constraints: { max_total: baseCap },
+      });
+      const preview = orderPreviewSchema.parse(
+        await success(token, "preview_order", {}),
+      );
+      const set = {
+        action: "set_quantity",
+        dish_id: sourceDish,
+        quantity: 2,
+        idempotency_key: "set-quantity",
+      };
+      const [updated, replay] = await Promise.all([edit(set), edit(set)]);
+      assert.deepEqual(replay, updated);
+      assert.equal(updated.revision, initial.revision + 1);
+      assert.equal(updated.items[0].quantity, 2);
+      assert.equal(updated.total, initial.total * 2);
+      assert.equal(updated.eta_minutes, initial.eta_minutes);
+      assert.equal(updated.can_checkout, true);
+      await denied({ ...set, quantity: 3 }, "idempotency_conflict");
+      await denied(
+        {
+          dish_id: sourceDish,
+          quantity: 1,
+          idempotency_key: set.idempotency_key,
+        },
+        "idempotency_conflict",
+        "add_to_cart",
+      );
+      await denied(
+        { confirmation_id: preview.confirmation_id },
+        "confirmation_changed",
+        "place_order",
+      );
+      await denied(set, "cart_item_missing", "update_cart", second.token);
+      const isolated = await add(second.token, {
+        dish_id: sourceDish,
+        quantity: 1,
+        idempotency_key: set.idempotency_key,
+      });
+      assert.equal(isolated.items[0].quantity, 1);
+      const incremented = await add(token, {
+        dish_id: sourceDish,
+        quantity: 2,
+      });
+      assert.equal(incremented.items[0].quantity, 4);
+      assert.equal(incremented.total, initial.total * 4);
+
+      step =
+        "failed swap leaves the cart unchanged and successful swap merges servings";
+      const twoLines = await add(token, { dish_id: replacement, quantity: 1 });
+      const swap = {
+        action: "swap",
+        dish_id: sourceDish,
+        replacement_dish_id: replacement,
+      };
+      const keptPreview = orderPreviewSchema.parse(
+        await success(token, "preview_order", {}),
+      );
+      const blocked = await denied(
+        { ...swap, replacement_dish_id: "D0002" },
+        "diet_incompatible",
+      );
+      assert.ok(blocked.alternatives.length > 0);
+      assert.ok(
+        blocked.alternatives.some(
+          (option: { edit: { replacement_dish_id: string } }) =>
+            option.edit.replacement_dish_id === replacement,
+        ),
+      );
+      await denied(
+        { ...swap, replacement_dish_id: "D4000" },
+        "dish_unavailable",
+      );
+      assert.deepEqual(await view(token), twoLines);
+
+      const catalogue = loadCatalogue();
+      const otherIds = new Set(
+        catalogue.restaurants
+          .filter(
+            (restaurant) =>
+              restaurant.is_open &&
+              restaurant.city === profile.city &&
+              restaurant.id !== "R001",
+          )
+          .map((restaurant) => restaurant.id),
+      );
+      const elsewhere = catalogue.dishes.find(
+        (dish) =>
+          otherIds.has(dish.restaurant_id) &&
+          dish.veg_type === "veg" &&
+          !dish.allergens.includes("peanut") &&
+          dish.price < 300,
+      );
+      assert.ok(elsewhere);
+      await denied(
+        {
+          ...swap,
+          replacement_dish_id: elsewhere.id,
+          allow_restaurant_switch: true,
+        },
+        "restaurant_switch_multiple_items",
+      );
+      assert.deepEqual(await view(token), twoLines);
+      const [kept] = await db
+        .select({
+          revokedAt: orderPreviews.revokedAt,
+          consumedAt: orderPreviews.consumedAt,
+        })
+        .from(orderPreviews)
+        .where(
+          and(
+            eq(orderPreviews.userId, userId),
+            eq(orderPreviews.confirmationId, keptPreview.confirmation_id),
+          ),
+        );
+      assert.equal(kept.revokedAt, null);
+      assert.equal(kept.consumedAt, null);
+      const swapped = await edit(swap);
+      assert.equal(swapped.revision, twoLines.revision + 1);
+      assert.deepEqual(
+        swapped.items.map((item) => [item.dish_id, item.quantity]),
+        [[replacement, 5]],
+      );
+      assert.equal(swapped.total, 5 * twoLines.items[1].unit_price);
+      await denied(
+        { confirmation_id: keptPreview.confirmation_id },
+        "confirmation_changed",
+        "place_order",
+      );
+
+      step = "caps and explicit permission on edits";
+      const move = {
+        action: "swap",
+        dish_id: replacement,
+        replacement_dish_id: elsewhere.id,
+      };
+      await denied(move, "restaurant_switch_required");
+      await denied(
+        {
+          action: "set_quantity",
+          dish_id: replacement,
+          quantity: 20,
+          allow_budget_overrun: true,
+        },
+        "budget_cap",
+      );
+      await db
+        .update(profiles)
+        .set({ preferences: { ...profile, budget: 1 } })
+        .where(eq(profiles.userId, userId));
+      await denied(
+        { ...move, allow_restaurant_switch: true },
+        "budget_approval_required",
+      );
+      const switched = await edit({
+        ...move,
+        allow_restaurant_switch: true,
+        allow_budget_overrun: true,
+      });
+      assert.equal(switched.restaurant?.id, elsewhere.restaurant_id);
+      assert.equal(switched.items[0].quantity, 5);
+      assert.equal(switched.total, elsewhere.price * 5);
+      await db
+        .update(profiles)
+        .set({ preferences: profile })
+        .where(eq(profiles.userId, userId));
+
+      step = "remove unavailable items, clear the cart, and reset old caps";
+      const lost = ["D4001", "D4002"].map((dish_id) => ({
+        dish_id,
+        quantity: 1,
+        name: "Unavailable fixture",
+        unit_price: 10,
+      }));
+      await db
+        .update(carts)
+        .set({
+          snapshot: {
+            ...switched,
+            items: [...switched.items, ...lost],
+            total: switched.total + 20,
+          },
+        })
+        .where(eq(carts.userId, userId));
+      const partial = await edit({
+        action: "remove",
+        dish_id: lost[0].dish_id,
+      });
+      assert.equal(partial.can_checkout, false);
+      assert.ok(
+        partial.warnings.some((warning) => warning.code === "dish_unavailable"),
+      );
+      assert.equal(partial.total, switched.total + 10);
+      assert.equal(partial.revision, switched.revision + 1);
+      const repaired = await edit({
+        action: "remove",
+        dish_id: lost[1].dish_id,
+      });
+      assert.equal(repaired.can_checkout, true);
+      assert.equal(repaired.eta_minutes, switched.eta_minutes);
+      assert.equal(repaired.total, switched.total);
+      assert.deepEqual(repaired.items, switched.items);
+      await db
+        .update(carts)
+        .set({ constraints: { max_total: repaired.total } })
+        .where(eq(carts.userId, userId));
+      const clearPreview = orderPreviewSchema.parse(
+        await success(token, "preview_order", {}),
+      );
+      const clear = { action: "clear", idempotency_key: "clear" };
+      const cleared = await edit(clear);
+      assert.deepEqual(cleared, {
+        ...emptyCart,
+        revision: repaired.revision + 1,
+      });
+      assert.deepEqual(await edit(clear), cleared);
+      await denied(
+        { confirmation_id: clearPreview.confirmation_id },
+        "confirmation_changed",
+        "place_order",
+      );
+      const newCart = await add(token, {
+        dish_id: sourceDish,
+        quantity: 5,
+        allow_budget_overrun: true,
+      });
+      assert.equal(newCart.total, initial.total * 5);
+      await edit({ action: "clear" });
+      const uncapped = await add(token, {
+        dish_id: sourceDish,
+        quantity: 1,
+        constraints: { max_total: initial.total },
+      });
+      const removedLast = await edit({ action: "remove", dish_id: sourceDish });
+      assert.deepEqual(removedLast, {
+        ...emptyCart,
+        revision: uncapped.revision + 1,
+      });
+      assert.equal(
+        (await add(token, { dish_id: sourceDish, quantity: 2 })).total,
+        initial.total * 2,
+      );
+      assert.deepEqual(await view(second.token), isolated);
+      console.log("Gate 3.1 direct MCP update_cart checks passed.");
+      return;
+    }
 
     step = "full menu excluded dish write";
     const menu = menuResultsSchema.parse(

@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { evalTokenResponseSchema } from "../contracts/gate1";
-import { supabaseAuth } from "./supabase";
+import { createSupabaseRouteClient } from "./cookies";
 
 const authInput = z.object({
   email: z.email().max(254),
@@ -27,11 +27,11 @@ export async function passwordAuth(
     return authJson({ error: "Invalid email or password" }, 400);
   }
   try {
-    const auth = supabaseAuth();
+    const { supabase, applyCookies } = createSupabaseRouteClient(request);
     const { data, error } =
       action === "signup"
-        ? await auth.signUp(input.data)
-        : await auth.signInWithPassword(input.data);
+        ? await supabase.auth.signUp(input.data)
+        : await supabase.auth.signInWithPassword(input.data);
 
     if (error) {
       if (error.status === 429)
@@ -55,9 +55,11 @@ export async function passwordAuth(
     }
     if (!data.session)
       return authJson({ error: "Authentication unavailable" }, 503);
-    return authJson(
-      evalTokenResponseSchema.parse({ token: data.session.access_token }),
-      action === "signup" ? 201 : 200,
+    return applyCookies(
+      authJson(
+        evalTokenResponseSchema.parse({ token: data.session.access_token }),
+        action === "signup" ? 201 : 200,
+      ),
     );
   } catch {
     return authJson({ error: "Authentication unavailable" }, 503);

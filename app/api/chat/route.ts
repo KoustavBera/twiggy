@@ -1,6 +1,6 @@
 import { createGroq } from "@ai-sdk/groq";
 import { createUIMessageStream, createUIMessageStreamResponse } from "ai";
-import { verifyBearer } from "../../../backend/auth/bearer";
+import { verifyRequestIdentity } from "../../../backend/auth/bearer";
 import { authJson } from "../../../backend/auth/http";
 import {
   genieChatSchema,
@@ -29,18 +29,32 @@ export async function POST(request: Request) {
     void close();
   };
   try {
-    const identity = await verifyBearer(request);
-    if (!identity)
-      return authJson({ error: "Sign in to chat with Genie." }, 401);
+    const auth = await verifyRequestIdentity(request);
+    if (!auth.ok) {
+      const response = authJson(
+        {
+          error:
+            auth.status === 403 ? auth.error : "Sign in to chat with Genie.",
+        },
+        auth.status,
+      );
+      return auth.applyCookies ? auth.applyCookies(response) : response;
+    }
+    const { identity } = auth;
     const input = genieChatSchema.safeParse(
       await request.json().catch(() => undefined),
     );
-    if (!input.success)
-      return authJson({ error: "Send a valid chat message." }, 400);
+    if (!input.success) {
+      return identity.applyCookies(
+        authJson({ error: "Send a valid chat message." }, 400),
+      );
+    }
 
     const apiKey = process.env.GROQ_API_KEY?.trim();
     if (!apiKey || (process.env.MODEL_PROVIDER ?? "groq") !== "groq") {
-      return authJson({ error: "Genie is unavailable. Try again later." }, 503);
+      return identity.applyCookies(
+        authJson({ error: "Genie is unavailable. Try again later." }, 503),
+      );
     }
     const url = resolveGenieMcpUrl(process.env);
     const signal = AbortSignal.any([
@@ -171,10 +185,12 @@ export async function POST(request: Request) {
       },
       onError: () => "Genie could not complete this step. Please try again.",
     });
-    return createUIMessageStreamResponse({
-      stream,
-      headers: { "Cache-Control": "no-store" },
-    });
+    return identity.applyCookies(
+      createUIMessageStreamResponse({
+        stream,
+        headers: { "Cache-Control": "no-store" },
+      }),
+    );
   } catch {
     await close();
     return authJson({ error: "Genie is unavailable. Try again shortly." }, 503);

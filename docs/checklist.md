@@ -95,6 +95,14 @@ Completed work and planned checks. See the [roadmap](roadmap.md) for acceptance 
 - [x] **2.10 · Direct MCP baseline** Saved [paired SQL and hybrid reports](../evals/baselines/gate-2.10/20261226T220508Z_retrieval-comparison.json). Both passed 9/9 attempts with zero safety violations. Verified live vectors, cache hits, exact/filter-only embedding bypass, and a separately forced SQL fallback. Verified scripted approval, declined preview with an unchanged cart, and a real diet refusal. Removed 19/19 temporary accounts. Zero Groq calls.
 - [ ] **2.10 · Live Genie evidence** Still needed for clarification, natural-language refusal and approval, full conversation timing, and model usage/cost.
 
+## Gate 3 · Complete MCP and transaction safety
+
+- [x] **3.1 · Local MCP** Verified all four `update_cart` actions, legacy add increments, action-specific input rejection, and owner isolation. Swaps preserve servings, merge duplicate lines, and leave the cart unchanged on rejection. Verified removal of unavailable items and clearing order restrictions when the cart empties.
+- [x] **3.1a** Verified immediate cart snapshots, concurrent idempotent replay, and preview invalidation after a committed edit. Failed swaps preserved the preview.
+- [x] **3.1b · Local MCP** Verified structured alternatives for a blocked swap, explicit restaurant-switch and budget approval, hard-cap rejection, and the preview flag at ₹2,000 and ₹2,001. The local cart suite uses `--update` and the local preview suite uses `--place`. Zero Groq calls.
+
+Reproduce with `node --import tsx scripts/cart-mcp-smoke.ts http://127.0.0.1:3102 --update`. The run used local HTTP MCP, removed both temporary eval accounts, and made zero Groq calls.
+
 ## Gate 4 · Retrieval optimization
 
 - [ ] **4.1–4.2e** Replay both modes after Gate 3. Tune routing, indexing, cache, fusion and fallback separately using the [benchmark protocol](roadmap.md#benchmark-protocol).

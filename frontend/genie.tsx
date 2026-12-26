@@ -18,7 +18,7 @@ import {
 } from "react";
 import type { OrderingProfile } from "../backend/contracts/profile";
 import { groqQuotaSchema, type GroqQuota } from "../backend/genie/quota";
-import { AuthScreen } from "./auth-screen";
+import { AuthScreen, type AuthUser } from "./auth-screen";
 import { CartPanel, useCartPanel } from "./cart-panel";
 import {
   ArrowDownIcon,
@@ -126,7 +126,6 @@ function CopyButton({ text }: { text: string }) {
 }
 
 function Conversation({
-  token,
   conversationId,
   initialMessages,
   onPersist,
@@ -137,7 +136,6 @@ function Conversation({
   onQuota,
   onAddToCart,
 }: {
-  token: string;
   conversationId: string;
   initialMessages: UIMessage[];
   onPersist: (id: string, messages: UIMessage[]) => void;
@@ -262,7 +260,6 @@ function Conversation({
     void sendMessage(
       { text: trimmed },
       {
-        headers: { Authorization: `Bearer ${token}` },
         body: { conversationId },
       },
     ).catch(() => undefined);
@@ -473,7 +470,6 @@ function Conversation({
                 className="retry-btn"
                 onClick={() =>
                   void regenerate({
-                    headers: { Authorization: `Bearer ${token}` },
                     body: { conversationId },
                   }).catch(() => undefined)
                 }
@@ -510,8 +506,11 @@ function Conversation({
 }
 
 export function Genie() {
-  const [token, setToken] = useState<string | null>(null);
-  const cartPanel = useCartPanel(token);
+  const [authStatus, setAuthStatus] = useState<
+    "loading" | "signed_out" | "signed_in"
+  >("loading");
+  const [user, setUser] = useState<AuthUser | null>(null);
+  const [authNotice, setAuthNotice] = useState("");
   const [profile, setProfile] = useState<OrderingProfile | null>(null);
   const [showProfileModal, setShowProfileModal] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -530,6 +529,94 @@ export function Genie() {
   } | null>(null);
 
   const searchInputRef = useRef<HTMLInputElement>(null);
+
+  const clearClientSession = useCallback(
+    (resetCart: () => void, notice = "") => {
+      resetCart();
+      setUser(null);
+      setProfile(null);
+      setConversationId("");
+      setSessions([]);
+      setMessageStore({});
+      setSidebarOpen(false);
+      setShowProfileModal(false);
+      setSearchOpen(false);
+      setAuthNotice(notice);
+      setAuthStatus("signed_out");
+    },
+    [],
+  );
+
+  const resetCartRef = useRef<() => void>(() => undefined);
+  const handleUnauthorized = useCallback(() => {
+    clearClientSession(
+      resetCartRef.current,
+      "Your session expired. Sign in again to continue.",
+    );
+  }, [clearClientSession]);
+
+  const cartPanel = useCartPanel(
+    authStatus === "signed_in" && Boolean(user),
+    handleUnauthorized,
+  );
+  useEffect(() => {
+    resetCartRef.current = cartPanel.reset;
+  }, [cartPanel.reset]);
+
+  useEffect(() => {
+    let cancelled = false;
+    const params = new URLSearchParams(window.location.search);
+    const oauthError = params.get("auth_error");
+    if (oauthError) {
+      params.delete("auth_error");
+      const query = params.toString();
+      const nextUrl = `${window.location.pathname}${query ? `?${query}` : ""}${window.location.hash}`;
+      window.history.replaceState(null, "", nextUrl);
+    }
+
+    async function hydrateSession() {
+      try {
+        const response = await fetch("/api/auth/session", {
+          credentials: "same-origin",
+          cache: "no-store",
+        });
+        if (!response.ok) throw new Error("session unavailable");
+        const data = (await response.json()) as {
+          authenticated: boolean;
+          user?: AuthUser;
+          profile?: OrderingProfile | null;
+        };
+        if (cancelled) return;
+        if (data.authenticated && data.user) {
+          setUser(data.user);
+          setProfile(data.profile ?? null);
+          setConversationId(crypto.randomUUID());
+          setAuthNotice("");
+          setAuthStatus("signed_in");
+        } else {
+          setAuthNotice(
+            oauthError
+              ? "Social sign-in could not be completed. Please try again."
+              : "",
+          );
+          setAuthStatus("signed_out");
+        }
+      } catch {
+        if (cancelled) return;
+        setAuthNotice(
+          oauthError
+            ? "Social sign-in could not be completed. Please try again."
+            : "",
+        );
+        setAuthStatus("signed_out");
+      }
+    }
+
+    void hydrateSession();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const startNewChat = useCallback(() => {
     const id = crypto.randomUUID();
@@ -566,35 +653,33 @@ export function Genie() {
   }, []);
 
   function handleAuthenticated(
-    bearer: string,
+    signedInUser: AuthUser,
     loadedProfile: OrderingProfile | null,
   ) {
     const id = crypto.randomUUID();
-    setToken(bearer);
+    setUser(signedInUser);
     setProfile(loadedProfile);
     setConversationId(id);
     setSessions([]);
     setMessageStore({});
     setSidebarOpen(false);
     setShowProfileModal(false);
+    setAuthNotice("");
+    setAuthStatus("signed_in");
   }
 
-  function handleSignOut() {
-    cartPanel.reset();
-    setToken(null);
-    setProfile(null);
-    setConversationId("");
-    setSessions([]);
-    setMessageStore({});
-    setSidebarOpen(false);
-    setShowProfileModal(false);
-    setSearchOpen(false);
+  async function handleSignOut() {
+    await fetch("/api/auth/logout", {
+      method: "POST",
+      credentials: "same-origin",
+    }).catch(() => undefined);
+    clearClientSession(cartPanel.reset);
   }
 
   useEffect(() => {
     function onKeyDown(event: globalThis.KeyboardEvent) {
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
-        if (!token || !profile) return;
+        if (authStatus !== "signed_in" || !profile) return;
         event.preventDefault();
         event.stopPropagation();
         setSearchOpen((prev) => !prev);
@@ -606,7 +691,7 @@ export function Genie() {
     }
     window.addEventListener("keydown", onKeyDown, true);
     return () => window.removeEventListener("keydown", onKeyDown, true);
-  }, [token, profile]);
+  }, [authStatus, profile]);
 
   useEffect(() => {
     if (searchOpen) {
@@ -630,13 +715,30 @@ export function Genie() {
     );
   }, [searchQuery]);
 
-  if (!token) {
+  if (authStatus === "loading") {
     return (
       <main className="app-shell">
         <div className="floating-top-right">
           <ThemeToggle />
         </div>
-        <AuthScreen onAuthenticated={handleAuthenticated} />
+        <div className="center-stage auth-loading" role="status">
+          <GenieMark size={30} className="is-thinking" />
+          <span className="sr-only">Checking session…</span>
+        </div>
+      </main>
+    );
+  }
+
+  if (authStatus !== "signed_in" || !user) {
+    return (
+      <main className="app-shell">
+        <div className="floating-top-right">
+          <ThemeToggle />
+        </div>
+        <AuthScreen
+          onAuthenticated={handleAuthenticated}
+          initialNotice={authNotice}
+        />
       </main>
     );
   }
@@ -649,17 +751,17 @@ export function Genie() {
           <button
             type="button"
             className="quiet-pill-btn"
-            onClick={handleSignOut}
+            onClick={() => void handleSignOut()}
           >
             <LogOutIcon size={14} />
             <span>Sign out</span>
           </button>
         </div>
         <ProfileForm
-          token={token}
           initialProfile={null}
           mode="onboarding"
           onSaved={(saved) => setProfile(saved)}
+          onUnauthorized={handleUnauthorized}
         />
       </main>
     );
@@ -758,7 +860,7 @@ export function Genie() {
           <button
             type="button"
             className="sidebar-signout-btn"
-            onClick={handleSignOut}
+            onClick={() => void handleSignOut()}
           >
             <LogOutIcon size={14} />
             <span>Sign out</span>
@@ -846,7 +948,7 @@ export function Genie() {
               className="icon-pill-btn"
               aria-label="Sign out"
               title="Sign out"
-              onClick={handleSignOut}
+              onClick={() => void handleSignOut()}
             >
               <LogOutIcon size={15} />
             </button>
@@ -855,7 +957,6 @@ export function Genie() {
 
         <Conversation
           key={conversationId}
-          token={token}
           conversationId={conversationId}
           initialMessages={activeMessages}
           onPersist={persistMessages}
@@ -872,7 +973,6 @@ export function Genie() {
 
       {showProfileModal && (
         <ProfileForm
-          token={token}
           initialProfile={profile}
           mode="edit"
           onSaved={(saved) => {
@@ -880,6 +980,7 @@ export function Genie() {
             setShowProfileModal(false);
           }}
           onCancel={() => setShowProfileModal(false)}
+          onUnauthorized={handleUnauthorized}
         />
       )}
 

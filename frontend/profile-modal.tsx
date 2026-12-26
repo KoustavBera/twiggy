@@ -37,17 +37,17 @@ export const ALLERGENS: Array<{
 ];
 
 export function ProfileForm({
-  token,
   initialProfile,
   mode,
   onSaved,
   onCancel,
+  onUnauthorized,
 }: {
-  token: string;
   initialProfile: OrderingProfile | null;
   mode: "onboarding" | "edit";
   onSaved: (profile: OrderingProfile) => void;
   onCancel?: () => void;
+  onUnauthorized?: () => void;
 }) {
   const [city, setCity] = useState(initialProfile?.city ?? "");
   const [diet, setDiet] = useState<OrderingProfile["diet"] | "">(
@@ -101,12 +101,16 @@ export function ProfileForm({
       };
       const response = await fetch("/api/profile", {
         method: "PUT",
+        credentials: "same-origin",
         headers: {
           "Content-Type": "application/json",
-          Authorization: `Bearer ${token}`,
         },
         body: JSON.stringify(payload),
       });
+      if (response.status === 401) {
+        onUnauthorized?.();
+        return;
+      }
       if (!response.ok) {
         throw new Error(
           "Could not save your preferences. Check the fields or sign in again.",

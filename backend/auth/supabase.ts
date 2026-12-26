@@ -1,5 +1,5 @@
 import { createClient } from "@supabase/supabase-js";
-import { parseGate1BackendEnv } from "../config/env";
+import { parseGate1BackendEnv, parseSupabasePublicEnv } from "../config/env";
 
 const options = {
   auth: {
@@ -10,7 +10,7 @@ const options = {
 };
 
 export function supabaseAuth() {
-  const env = parseGate1BackendEnv(process.env);
+  const env = parseSupabasePublicEnv(process.env);
   return createClient(
     env.NEXT_PUBLIC_SUPABASE_URL,
     env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY,

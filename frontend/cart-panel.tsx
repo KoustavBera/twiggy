@@ -16,7 +16,11 @@ import {
   orderPreviewSchema,
   type OrderPreviewDisplay,
 } from "../backend/contracts/preview";
-import { callCartTool, CartRequestError, cartTotalText } from "./cart-mcp";
+import {
+  callBrowserCartTool,
+  CartRequestError,
+  cartTotalText,
+} from "./cart-mcp";
 import { OrderPreviewDetails } from "./order-preview";
 
 type CartAction =
@@ -24,7 +28,10 @@ type CartAction =
   | { name: "add_to_cart"; args: AddToCartArguments }
   | { name: "place_order"; args: { confirmation_id: string } };
 
-export function useCartPanel(token: string | null) {
+export function useCartPanel(
+  authenticated: boolean,
+  onUnauthorized?: () => void,
+) {
   const [cart, setCart] = useState<CartSnapshot>();
   const [preview, setPreview] = useState<OrderPreviewDisplay>();
   const [receipt, setReceipt] = useState<PlacedOrder>();
@@ -51,7 +58,7 @@ export function useCartPanel(token: string | null) {
   }
 
   async function run(action: CartAction) {
-    if (!token || pending.current) return;
+    if (!authenticated || pending.current) return;
     const operation = Symbol();
     pending.current = operation;
     setOpen(true);
@@ -63,7 +70,7 @@ export function useCartPanel(token: string | null) {
     confirmation.current = null;
     const args = action.name === "add_to_cart" ? action.args : undefined;
     try {
-      const result = await callCartTool(token, action.name, action.args);
+      const result = await callBrowserCartTool(action.name, action.args);
       if (pending.current !== operation) return;
       if (action.name === "preview_order") {
         const reviewed = orderPreviewSchema.parse(result);
@@ -78,6 +85,10 @@ export function useCartPanel(token: string | null) {
       }
     } catch (error) {
       if (pending.current !== operation) return;
+      if (error instanceof CartRequestError && error.status === 401) {
+        onUnauthorized?.();
+        return;
+      }
       if (error instanceof CartRequestError) {
         setNotice(error.message);
         if (args && error.code === "restaurant_switch_required") {

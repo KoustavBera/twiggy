@@ -18,6 +18,7 @@ import type {
   AddToCartArguments,
   CartConstraints,
   CartSnapshot,
+  UpdateCartArguments,
 } from "../contracts/cart";
 import type { StoredOrderQuote } from "../contracts/preview";
 import type { OrderingProfile } from "../contracts/profile";
@@ -47,12 +48,12 @@ export const carts = privateSchema.table("carts", {
   approvedTotal: doublePrecision("approved_total"),
 });
 
-export const cartAddRequests = privateSchema.table(
+export const cartMutationRequests = privateSchema.table(
   "cart_add_requests",
   {
     userId: uuid("user_id").notNull(),
     key: text().notNull(),
-    args: jsonb().$type<AddToCartArguments>().notNull(),
+    args: jsonb().$type<AddToCartArguments | UpdateCartArguments>().notNull(),
     result: jsonb().$type<CartSnapshot>().notNull(),
   },
   (table) => [primaryKey({ columns: [table.userId, table.key] })],

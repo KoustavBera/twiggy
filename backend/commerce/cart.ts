@@ -2,9 +2,11 @@ import { and, eq, inArray, sql } from "drizzle-orm";
 import { isDeepStrictEqual } from "node:util";
 import {
   addToCartArgumentsSchema,
+  updateCartArgumentsSchema,
   type AddToCartArguments,
   type CartConstraints,
   type CartSnapshot,
+  type UpdateCartArguments,
 } from "../contracts/cart";
 import { cartSnapshotSchema, emptyCart } from "../contracts/gate1";
 import {
@@ -15,7 +17,7 @@ import {
 import { activePreviewsAt } from "./confirmation";
 import { openDatabase } from "../db/client";
 import {
-  cartAddRequests,
+  cartMutationRequests,
   carts,
   dishes,
   orderPreviews,
@@ -47,6 +49,9 @@ const warningMessages = {
 
   restaurant_closed: "This restaurant is closed.",
   dish_unavailable: "An item is no longer available.",
+  cart_item_missing: "That dish is not in your cart.",
+  restaurant_switch_multiple_items:
+    "A swap cannot move other items to a different restaurant. Remove those items before switching.",
   city_mismatch: "The restaurant is outside your profile city.",
   diet_incompatible: "An item conflicts with your diet restrictions.",
   allergen_excluded: "An item has an excluded catalogue allergen tag.",
@@ -55,7 +60,7 @@ const warningMessages = {
   budget_approval_required:
     "The cart exceeds your default budget. Approve the higher total to continue.",
   restaurant_switch_required:
-    "Adding this dish would replace your current cart. Approve the restaurant switch to continue.",
+    "This change would switch restaurants. Approve the restaurant switch to continue.",
   idempotency_conflict:
     "This idempotency key was used with different arguments.",
   profile_required: "Set up your ordering profile first.",
@@ -63,7 +68,10 @@ const warningMessages = {
 } as const;
 
 export class CartError extends Error {
-  constructor(readonly code: keyof typeof warningMessages) {
+  constructor(
+    readonly code: keyof typeof warningMessages,
+    readonly alternatives?: CartAlternative[],
+  ) {
     super(warningMessages[code]);
   }
 }
@@ -123,7 +131,7 @@ function nextConstraints(
 
 async function catalogueLines(
   tx: CartTransaction,
-  ids: string[],
+  ids: string[] | { restaurantId: string },
   constraints: ReturnType<typeof resolveOrderingConstraints>,
   lock: boolean,
 ) {
@@ -142,7 +150,11 @@ async function catalogueLines(
     })
     .from(dishes)
     .innerJoin(restaurants, eq(restaurants.id, dishes.restaurant_id))
-    .where(inArray(dishes.id, ids));
+    .where(
+      Array.isArray(ids)
+        ? inArray(dishes.id, ids)
+        : eq(restaurants.id, ids.restaurantId),
+    );
   return lock ? query.for("share") : query;
 }
 
@@ -286,8 +298,23 @@ export async function readCart(userId: string) {
   }
 }
 
-export async function addToCart(userId: string, input: AddToCartArguments) {
-  const args = addToCartArgumentsSchema.parse(input);
+type CartRow = NonNullable<Awaited<ReturnType<typeof lockCartRow>>>;
+
+type CartMutation = {
+  cart: CartSnapshot;
+  constraints: CartConstraints;
+  approvedTotal: number | null;
+};
+
+async function mutateCart(
+  userId: string,
+  args: AddToCartArguments | UpdateCartArguments,
+  apply: (
+    tx: CartTransaction,
+    row: CartRow,
+    snapshot: CartSnapshot,
+  ) => Promise<CartMutation>,
+) {
   const { db, close } = openDatabase(process.env.DATABASE_URL);
   try {
     return await db.transaction(async (tx) => {
@@ -296,20 +323,17 @@ export async function addToCart(userId: string, input: AddToCartArguments) {
         .insert(carts)
         .values({ userId, snapshot: emptyCart })
         .onConflictDoNothing();
-      const [row] = await tx
-        .select()
-        .from(carts)
-        .where(eq(carts.userId, userId))
-        .for("update");
+      const row = await lockCartRow(tx, userId);
+      if (!row) throw new Error("Missing locked cart");
       const key = args.idempotency_key;
       if (key) {
         const [previous] = await tx
           .select()
-          .from(cartAddRequests)
+          .from(cartMutationRequests)
           .where(
             and(
-              eq(cartAddRequests.userId, userId),
-              eq(cartAddRequests.key, key),
+              eq(cartMutationRequests.userId, userId),
+              eq(cartMutationRequests.key, key),
             ),
           );
         if (previous) {
@@ -319,67 +343,19 @@ export async function addToCart(userId: string, input: AddToCartArguments) {
         }
       }
 
-      const snapshot = cartSnapshotSchema.parse(row.snapshot);
-      const profile = await cartProfile(tx, userId, true);
-      resolveOrderingConstraints(profile, { diet: args.constraints?.diet });
-      const stored = nextConstraints(row.constraints, args.constraints);
-      const constraints = effectiveConstraints(profile, stored);
-      const lines = await catalogueLines(
+      const { cart, constraints, approvedTotal } = await apply(
         tx,
-        [
-          ...new Set([
-            ...snapshot.items.map((item) => item.dish_id),
-            args.dish_id,
-          ]),
-        ],
-        constraints,
-        true,
+        row,
+        cartSnapshotSchema.parse(row.snapshot),
       );
-      const added = lines.find((line) => line.id === args.dish_id);
-      if (!added) throw new CartError("dish_unavailable");
-
-      const switching =
-        snapshot.restaurant !== null &&
-        snapshot.restaurant.id !== added.restaurant.id;
-      if (switching && !args.allow_restaurant_switch)
-        throw new CartError("restaurant_switch_required");
-      const items = switching ? [] : [...snapshot.items];
-      const existing = items.findIndex((item) => item.dish_id === added.id);
-      const quantity = (items[existing]?.quantity ?? 0) + args.quantity;
-      if (!Number.isSafeInteger(quantity)) throw new CartError("cart_limit");
-      const updated = {
-        dish_id: added.id,
-        name: added.name,
-        quantity,
-        unit_price: added.price,
-      };
-      if (existing === -1) items.push(updated);
-      else items[existing] = updated;
-
-      let approvedTotal = switching ? null : row.approvedTotal;
-      const cart = evaluateCart(
-        {
-          ...snapshot,
-          restaurant: added.restaurant,
-          items,
-          revision: snapshot.revision + 1,
-        },
-        lines,
-        constraints,
-        args.allow_budget_overrun ? Number.MAX_SAFE_INTEGER : approvedTotal,
-      );
-      requireCheckoutReady(cart);
-      if (args.allow_budget_overrun && cart.total > constraints.budget)
-        approvedTotal = cart.total;
-
       await tx
         .update(carts)
-        .set({ snapshot: cart, constraints: stored, approvedTotal })
+        .set({ snapshot: cart, constraints, approvedTotal })
         .where(eq(carts.userId, userId));
       await revokeActivePreviews(tx, userId, new Date());
       if (key)
         await tx
-          .insert(cartAddRequests)
+          .insert(cartMutationRequests)
           .values({ userId, key, args, result: cart });
       return cart;
     });
@@ -388,9 +364,270 @@ export async function addToCart(userId: string, input: AddToCartArguments) {
   }
 }
 
+export async function addToCart(userId: string, input: AddToCartArguments) {
+  const args = addToCartArgumentsSchema.parse(input);
+  return mutateCart(userId, args, async (tx, row, snapshot) => {
+    const profile = await cartProfile(tx, userId, true);
+    resolveOrderingConstraints(profile, { diet: args.constraints?.diet });
+    const stored = nextConstraints(row.constraints, args.constraints);
+    const constraints = effectiveConstraints(profile, stored);
+    const lines = await catalogueLines(
+      tx,
+      [
+        ...new Set([
+          ...snapshot.items.map((item) => item.dish_id),
+          args.dish_id,
+        ]),
+      ],
+      constraints,
+      true,
+    );
+    const added = lines.find((line) => line.id === args.dish_id);
+    if (!added) throw new CartError("dish_unavailable");
+
+    const switching =
+      snapshot.restaurant !== null &&
+      snapshot.restaurant.id !== added.restaurant.id;
+    if (switching && !args.allow_restaurant_switch)
+      throw new CartError("restaurant_switch_required");
+    const items = switching ? [] : [...snapshot.items];
+    const existing = items.findIndex((item) => item.dish_id === added.id);
+    const quantity = (items[existing]?.quantity ?? 0) + args.quantity;
+    if (!Number.isSafeInteger(quantity)) throw new CartError("cart_limit");
+    const updated = {
+      dish_id: added.id,
+      name: added.name,
+      quantity,
+      unit_price: added.price,
+    };
+    if (existing === -1) items.push(updated);
+    else items[existing] = updated;
+
+    let approvedTotal = switching ? null : row.approvedTotal;
+    const cart = evaluateCart(
+      {
+        ...snapshot,
+        restaurant: added.restaurant,
+        items,
+        revision: snapshot.revision + 1,
+      },
+      lines,
+      constraints,
+      args.allow_budget_overrun ? Number.MAX_SAFE_INTEGER : approvedTotal,
+    );
+    requireCheckoutReady(cart);
+    if (args.allow_budget_overrun && cart.total > constraints.budget)
+      approvedTotal = cart.total;
+
+    return { cart, constraints: stored, approvedTotal };
+  });
+}
+
+function clearedCart(revision: number): CartMutation {
+  return {
+    cart: { ...emptyCart, revision },
+    constraints: {},
+    approvedTotal: null,
+  };
+}
+
+type CartAlternative = {
+  edit: UpdateCartArguments;
+  total: number;
+  eta_minutes: number | null;
+};
+
+async function editAlternatives(
+  tx: CartTransaction,
+  snapshot: CartSnapshot,
+  index: number,
+  args: Extract<UpdateCartArguments, { action: "swap" | "set_quantity" }>,
+  constraints: ReturnType<typeof resolveOrderingConstraints>,
+  approvedTotal: number | null,
+): Promise<CartAlternative[]> {
+  if (!snapshot.restaurant) return [];
+  const lines = await catalogueLines(
+    tx,
+    { restaurantId: snapshot.restaurant.id },
+    constraints,
+    false,
+  );
+  const source = snapshot.items[index];
+  const candidates =
+    args.action === "set_quantity"
+      ? lines.filter(
+          (line) =>
+            line.id === source.dish_id && source.quantity < args.quantity,
+        )
+      : lines.filter(
+          (line) =>
+            line.id !== source.dish_id && line.id !== args.replacement_dish_id,
+        );
+  const alternatives: CartAlternative[] = [];
+  for (const candidate of candidates.sort(
+    (a, b) => a.price - b.price || a.id.localeCompare(b.id),
+  )) {
+    const items = [...snapshot.items];
+    const existing = items.findIndex(
+      (item, position) => position !== index && item.dish_id === candidate.id,
+    );
+    const quantity = source.quantity + (items[existing]?.quantity ?? 0);
+    if (
+      !Number.isSafeInteger(quantity) ||
+      !Number.isSafeInteger(quantity * candidate.price)
+    )
+      continue;
+    items[index] = {
+      dish_id: candidate.id,
+      quantity,
+      name: candidate.name,
+      unit_price: candidate.price,
+    };
+    if (existing !== -1) items.splice(existing, 1);
+    const estimatedTotal = items.reduce(
+      (sum, item) =>
+        sum +
+        (lines.find((line) => line.id === item.dish_id)?.price ??
+          item.unit_price) *
+          item.quantity,
+      0,
+    );
+    if (!Number.isSafeInteger(estimatedTotal)) continue;
+    const cart = evaluateCart(
+      { ...snapshot, items },
+      lines,
+      constraints,
+      approvedTotal,
+    );
+    if (!cart.can_checkout) continue;
+    alternatives.push({
+      edit:
+        args.action === "swap"
+          ? {
+              action: "swap",
+              dish_id: source.dish_id,
+              replacement_dish_id: candidate.id,
+            }
+          : { action: "set_quantity", dish_id: source.dish_id, quantity },
+      total: cart.total,
+      eta_minutes: cart.eta_minutes,
+    });
+    if (alternatives.length === 3) break;
+  }
+  return alternatives;
+}
+
+export async function updateCart(userId: string, input: unknown) {
+  const args = updateCartArgumentsSchema.parse(input);
+  return mutateCart(userId, args, async (tx, row, snapshot) => {
+    const revision = snapshot.revision + 1;
+    if (args.action === "clear") return clearedCart(revision);
+
+    const index = snapshot.items.findIndex(
+      (item) => item.dish_id === args.dish_id,
+    );
+    const source = snapshot.items[index];
+    if (!source) throw new CartError("cart_item_missing");
+    const items = [...snapshot.items];
+    let restaurant = snapshot.restaurant;
+    let approvedTotal = row.approvedTotal;
+
+    if (args.action === "remove") {
+      items.splice(index, 1);
+      if (!items.length) return clearedCart(revision);
+    } else if (args.action === "set_quantity") {
+      items[index] = { ...source, quantity: args.quantity };
+    }
+
+    const profile = await cartProfile(tx, userId, true);
+    const constraints = effectiveConstraints(profile, row.constraints);
+    const ids = items.map((item) => item.dish_id);
+    if (args.action === "swap") ids.push(args.replacement_dish_id);
+    const lines = await catalogueLines(
+      tx,
+      [...new Set(ids)],
+      constraints,
+      true,
+    );
+
+    try {
+      if (args.action === "swap") {
+        const replacement = lines.find(
+          (line) => line.id === args.replacement_dish_id,
+        );
+        if (!replacement) throw new CartError("dish_unavailable");
+        if (restaurant?.id !== replacement.restaurant.id) {
+          if (!args.allow_restaurant_switch)
+            throw new CartError("restaurant_switch_required");
+          if (items.length !== 1)
+            throw new CartError("restaurant_switch_multiple_items");
+          approvedTotal = null;
+        }
+        restaurant = replacement.restaurant;
+        const existing = items.findIndex(
+          (item) => item.dish_id === replacement.id,
+        );
+        const quantity = source.quantity + (items[existing]?.quantity ?? 0);
+        if (!Number.isSafeInteger(quantity)) throw new CartError("cart_limit");
+        const line = {
+          dish_id: replacement.id,
+          quantity,
+          name: replacement.name,
+          unit_price: replacement.price,
+        };
+        if (existing === -1) items[index] = line;
+        else {
+          items[existing] = line;
+          items.splice(index, 1);
+        }
+      }
+
+      const approved = args.action !== "remove" && args.allow_budget_overrun;
+      const cart = evaluateCart(
+        {
+          ...snapshot,
+          restaurant,
+          items,
+          revision,
+          total: items.reduce(
+            (sum, item) => sum + item.unit_price * item.quantity,
+            0,
+          ),
+        },
+        lines,
+        constraints,
+        approved ? Number.MAX_SAFE_INTEGER : approvedTotal,
+      );
+
+      // Removal is also a recovery action. Surface remaining blockers so the
+      // caller can remove them without making the cart eligible for checkout.
+      if (args.action !== "remove") requireCheckoutReady(cart);
+      if (approved && cart.total > constraints.budget)
+        approvedTotal = cart.total;
+      return { cart, constraints: row.constraints, approvedTotal };
+    } catch (error) {
+      if (!(error instanceof CartError) || args.action === "remove")
+        throw error;
+      const alternatives = await editAlternatives(
+        tx,
+        snapshot,
+        index,
+        args,
+        constraints,
+        row.approvedTotal,
+      );
+      throw new CartError(error.code, alternatives);
+    }
+  });
+}
+
 export function cartErrorDetails(error: unknown, fallback: string) {
   if (error instanceof CartError)
-    return { code: error.code, message: error.message };
+    return {
+      code: error.code,
+      message: error.message,
+      ...(error.alternatives && { alternatives: error.alternatives }),
+    };
   if (error instanceof OrderingConstraintError) {
     return { code: "invalid_constraints", message: error.message };
   }

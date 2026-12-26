@@ -16,8 +16,16 @@ import {
   searchArgumentsSchema,
   searchResultsSchema,
 } from "../contracts/search";
-import { addToCart, cartErrorDetails, readCart } from "../commerce/cart";
-import { addToCartArgumentsSchema } from "../contracts/cart";
+import {
+  addToCart,
+  cartErrorDetails,
+  readCart,
+  updateCart,
+} from "../commerce/cart";
+import {
+  addToCartArgumentsSchema,
+  updateCartToolArgumentsSchema,
+} from "../contracts/cart";
 import {
   cartSnapshotSchema,
   viewCartArgumentsSchema,
@@ -85,6 +93,40 @@ export async function serveMcp(
           ],
           structuredContent: cart,
         };
+      } catch (error) {
+        const details = cartErrorDetails(
+          error,
+          "Could not update your cart. Try again.",
+        );
+        return {
+          isError: true,
+          content: [{ type: "text", text: details.message }],
+          _meta: { "twiggy/cart_error": details },
+        };
+      }
+    },
+  );
+  server.registerTool(
+    "update_cart",
+    {
+      description:
+        "Edit your cart and return the updated cart, INR total, ETA and revision. set_quantity needs dish_id and an absolute quantity. remove needs dish_id. swap needs dish_id and replacement_dish_id and carries over the servings. clear takes no dish fields. Ask before approving a restaurant switch or default budget overrun.",
+      inputSchema: updateCartToolArgumentsSchema,
+      outputSchema: cartSnapshotSchema,
+      annotations: {
+        readOnlyHint: false,
+        destructiveHint: true,
+        idempotentHint: false,
+        openWorldHint: false,
+      },
+    },
+    async (input) => {
+      try {
+        const cart = await updateCart(principal.userId, input);
+        const text = cart.items.length
+          ? `Cart updated. Total ₹${cart.total}.`
+          : "Your cart is empty.";
+        return { content: [{ type: "text", text }], structuredContent: cart };
       } catch (error) {
         const details = cartErrorDetails(
           error,
