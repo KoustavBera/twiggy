@@ -10,6 +10,7 @@ import {
 import { decideGenieTurn } from "../../../backend/genie/graph";
 import { genieThreadId } from "../../../backend/genie/checkpoints";
 import { openGenieMemory } from "../../../backend/genie/memory";
+import type { GroqQuota } from "../../../backend/genie/quota";
 import { runGenieThread } from "../../../backend/genie/thread-runner";
 import { connectGenieMcp, genieToolSchemas } from "../../../backend/genie/mcp";
 
@@ -73,6 +74,7 @@ export async function POST(request: Request) {
       async execute({ writer }) {
         const toolCallId = crypto.randomUUID();
         let startedTool = false;
+        let latestQuota: GroqQuota | null = null;
         writer.write({ type: "start" });
         writer.write({ type: "start-step" });
         let text: string;
@@ -83,7 +85,9 @@ export async function POST(request: Request) {
             messages,
             {
               decide: (latest, abortSignal, thread) =>
-                decideGenieTurn(model, latest, abortSignal, thread),
+                decideGenieTurn(model, latest, abortSignal, thread, (quota) => {
+                  latestQuota = quota;
+                }),
               memory: {
                 saveTaste: (taste, abortSignal) =>
                   genieMemory.saveTaste(identity.userId, taste, abortSignal),
@@ -133,6 +137,12 @@ export async function POST(request: Request) {
             writer.write({
               type: "data-memory",
               data: turn.memoryTrace,
+            });
+          }
+          if (latestQuota) {
+            writer.write({
+              type: "data-quota",
+              data: latestQuota,
             });
           }
           text = turn.text;

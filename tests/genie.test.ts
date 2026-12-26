@@ -920,3 +920,49 @@ test("Option A presentation greets warmly, explains capabilities, diversifies re
   assert.match(search.text, /nutrition or verified taste tags/);
   assert.match(search.text, /Want to check one of these menus/);
 });
+
+test("parseGroqQuota extracts safe Groq rate-limit headers and ignores missing or invalid values", async () => {
+  const { parseGroqQuota, groqQuotaSchema } =
+    await import("../backend/genie/quota");
+  const now = new Date("2026-12-27T02:30:00.000Z");
+
+  assert.equal(parseGroqQuota(undefined, now), null);
+  assert.equal(
+    parseGroqQuota({ "content-type": "application/json" }, now),
+    null,
+  );
+  assert.equal(
+    parseGroqQuota(
+      {
+        "x-ratelimit-remaining-requests": "-5",
+        "x-ratelimit-limit-requests": "0",
+        "x-ratelimit-reset-requests": "bad<script>",
+      },
+      now,
+    ),
+    null,
+  );
+
+  const parsed = parseGroqQuota(
+    {
+      "X-RateLimit-Remaining-Requests": "982",
+      "X-RateLimit-Limit-Requests": "1000",
+      "X-RateLimit-Reset-Requests": "2m59.56s",
+      "x-ratelimit-remaining-tokens": "6420",
+      "x-ratelimit-limit-tokens": "8000",
+      "x-ratelimit-reset-tokens": "7.66s",
+      authorization: "Bearer secret-must-be-ignored",
+    },
+    now,
+  );
+  assert.ok(parsed);
+  assert.deepEqual(groqQuotaSchema.parse(parsed), {
+    remainingRequests: 982,
+    limitRequests: 1000,
+    resetRequests: "2m59.56s",
+    remainingTokens: 6420,
+    limitTokens: 8000,
+    resetTokens: "7.66s",
+    updatedAt: "2026-12-27T02:30:00.000Z",
+  });
+});

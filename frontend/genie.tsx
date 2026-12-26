@@ -17,6 +17,7 @@ import {
   type KeyboardEvent,
 } from "react";
 import type { OrderingProfile } from "../backend/contracts/profile";
+import { groqQuotaSchema, type GroqQuota } from "../backend/genie/quota";
 import { AuthScreen } from "./auth-screen";
 import {
   ArrowDownIcon,
@@ -37,6 +38,7 @@ import {
 } from "./icons";
 import { MarkdownText } from "./markdown";
 import { DIET_OPTIONS, ProfileForm } from "./profile-modal";
+import { QuotaRing } from "./quota-ring";
 import { ThemeToggle } from "./theme-toggle";
 import { MemoryTracePill, ToolActivityPill } from "./tool-activity";
 
@@ -130,6 +132,8 @@ function Conversation({
   focusSignal,
   prefillRequest,
   onPrefillApplied,
+  quota,
+  onQuota,
 }: {
   token: string;
   conversationId: string;
@@ -138,6 +142,8 @@ function Conversation({
   focusSignal: number;
   prefillRequest: { text: string; seq: number } | null;
   onPrefillApplied: () => void;
+  quota: GroqQuota | null;
+  onQuota: (next: GroqQuota) => void;
 }) {
   const [draft, setDraft] = useState("");
   const [showScrollDown, setShowScrollDown] = useState(false);
@@ -157,6 +163,12 @@ function Conversation({
     id: conversationId,
     messages: initialMessages,
     transport,
+    onData(part) {
+      if (part.type === "data-quota") {
+        const parsed = groqQuotaSchema.safeParse(part.data);
+        if (parsed.success) onQuota(parsed.data);
+      }
+    },
   });
 
   const busy = status === "submitted" || status === "streaming";
@@ -295,6 +307,7 @@ function Conversation({
         </span>
 
         <div className="composer-actions">
+          <QuotaRing quota={quota} />
           {busy ? (
             <button
               type="button"
@@ -505,6 +518,7 @@ export function Genie() {
     Record<string, UIMessage[]>
   >({});
   const [focusSignal, setFocusSignal] = useState(0);
+  const [quota, setQuota] = useState<GroqQuota | null>(null);
   const [prefillRequest, setPrefillRequest] = useState<{
     text: string;
     seq: number;
@@ -839,6 +853,8 @@ export function Genie() {
           focusSignal={focusSignal}
           prefillRequest={prefillRequest}
           onPrefillApplied={clearPrefill}
+          quota={quota}
+          onQuota={setQuota}
         />
       </div>
 

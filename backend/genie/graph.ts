@@ -10,6 +10,7 @@ import { generateText, Output, type LanguageModel } from "ai";
 import { z } from "zod";
 import { genieInstructions } from "../../prompts/genie-v5";
 import { genieToolSchemas } from "./mcp";
+import { parseGroqQuota, type GroqQuota } from "./quota";
 import type { toGenieMessages } from "./chat-input";
 import {
   applyMemoryHints,
@@ -187,8 +188,9 @@ export async function decideGenieTurn(
   messages: Messages,
   signal: AbortSignal,
   thread: ThreadState,
+  onQuota?: (quota: GroqQuota) => void,
 ) {
-  const { output } = await generateText({
+  const { output, response } = await generateText({
     model,
     system:
       genieInstructions +
@@ -204,6 +206,8 @@ export async function decideGenieTurn(
     maxRetries: 0,
     abortSignal: signal,
   });
+  const quota = parseGroqQuota(response.headers);
+  if (quota) onQuota?.(quota);
   return output.decision;
 }
 
