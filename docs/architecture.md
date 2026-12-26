@@ -23,7 +23,9 @@ Preserve the brief's eight tool names, typed input and output requirements, toke
 1. Derive identity from credentials. Merge profile restrictions with stricter supplied constraints. Preserve relevant restrictions across edits.
 2. Filter by eligibility in SQL. Match normalized keywords and rank eligible options with documented weights and deterministic tie-breaking. Requested limits are hard constraints. Preferences affect ordering.
 3. Return enough structured facts to select a dish or explain a conflict. Distinguish no available match from an execution error. For substitutes, search within the same hard constraints and wait for selection before changing the cart.
-4. Compare improvements using the [benchmark protocol](roadmap.md#benchmark-protocol). Use [conditional hybrid retrieval](adr/001-conditional-hybrid-retrieval.md) for descriptive requests. Exact and filter-only requests skip embeddings. Routing is deterministic and shared by all MCP clients. All candidates remain subject to the same eligibility rules.
+4. In Gate 2, the shared commerce service supports `RETRIEVAL_MODE=sql` for the baseline and `RETRIEVAL_MODE=hybrid` for [conditional hybrid retrieval](adr/001-conditional-hybrid-retrieval.md). Both modes expose the same contracts. Exact and filter-only requests skip embeddings. Routing is deterministic and independent of Genie.
+5. For descriptive and mixed queries in hybrid mode, overlap keyword search with query-vector lookup. Cache vectors by normalized query and model version. Reapply SQL eligibility for every caller before similarity ranking, preserve explicit item constraints, merge by dish ID and rerank. Report degraded SQL fallback when vector retrieval fails.
+6. Verify both modes directly through MCP in Gate 2. In Gate 4, compare tuning changes with the SQL and untuned hybrid results using the [benchmark protocol](roadmap.md#benchmark-protocol). All candidates remain subject to the same eligibility rules.
 
 ## Restaurant-scoped menus
 

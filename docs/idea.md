@@ -103,6 +103,8 @@ Genie updates its panel from successful mutations and reuses those results for q
 
 ## Accepted search design · conditional hybrid retrieval
 
+Gate 2 delivers two comparable modes behind the same tools. SQL mode establishes the keyword baseline. Hybrid mode adds vector retrieval for descriptive and mixed queries. Gate 4 tunes routing, ranking, latency and cost using held-out evaluation.
+
 `search_restaurants` accepts structured constraints plus optional query text. Return ranked restaurants with compact matching dishes, original IDs, prices, ETA and verifiable reasons. Aim for three actionable options in one call when available. Keep full menus accessible through `get_menu`. Expose the same behavior to Genie and external MCP clients.
 
 | Request | Retrieval path |
@@ -182,9 +184,9 @@ Use the [dataset guide](../data/README.md), [restaurants](../data/restaurants.js
 The [six-phase roadmap](roadmap.md) owns task status and acceptance criteria. Each phase extends a working demo and its automated checks.
 
 1. Prove production-path authentication, remote MCP and Supabase with one read tool.
-2. Connect Genie to tested search and cart tools. Capture the basic search baseline and complete the first approved order.
+2. Implement SQL and conditional hybrid search, verify both through MCP, then connect Genie and complete the first approved order. Save comparable runs for both modes.
 3. Complete the eight required tools, both extensions and the guardrails through both clients.
-4. Validate conditional hybrid retrieval, ranking, recovery and conversational quality against the baseline.
+4. Optimize hybrid retrieval and ranking against both Gate 2 configurations replayed after Gate 3. Validate recovery and conversational quality.
 5. Validate all mandatory requirements and publish results and walkthrough evidence.
 6. Consider shared enhancements after v1 passes.
 

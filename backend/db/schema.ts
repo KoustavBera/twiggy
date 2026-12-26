@@ -1,14 +1,17 @@
-import { jsonb, pgSchema, text, timestamp, uuid } from "drizzle-orm/pg-core";
+import {
+  boolean,
+  doublePrecision,
+  index,
+  integer,
+  jsonb,
+  pgSchema,
+  text,
+  timestamp,
+  uuid,
+} from "drizzle-orm/pg-core";
 import type { z } from "zod";
-import type {
-  cartSnapshotSchema,
-  evalTokenRequestSchema,
-} from "../contracts/gate1";
-
-export type OrderingProfile = Pick<
-  z.infer<typeof evalTokenRequestSchema>,
-  "diet" | "allergens" | "city" | "budget"
->;
+import type { cartSnapshotSchema } from "../contracts/gate1";
+import type { OrderingProfile } from "../contracts/profile";
 
 const privateSchema = pgSchema("twiggy_private");
 
@@ -32,3 +35,40 @@ export const carts = privateSchema.table("carts", {
     .$type<z.infer<typeof cartSnapshotSchema>>()
     .notNull(),
 });
+
+export const restaurants = privateSchema.table(
+  "restaurants",
+  {
+    id: text().primaryKey(),
+    name: text().notNull(),
+    city: text().notNull(),
+    cuisine: text().notNull(),
+    description: text().notNull(),
+    lat: doublePrecision().notNull(),
+    lng: doublePrecision().notNull(),
+    rating: doublePrecision().notNull(),
+    open_hours: text().notNull(),
+    is_open: boolean().notNull(),
+    price_band: integer().notNull(),
+  },
+  (table) => [index("restaurants_city_idx").on(table.city)],
+);
+
+export const dishes = privateSchema.table(
+  "dishes",
+  {
+    id: text().primaryKey(),
+    restaurant_id: text()
+      .notNull()
+      .references(() => restaurants.id),
+    name: text().notNull(),
+    veg_type: text().notNull(),
+    jain_friendly: boolean().notNull(),
+    spice_level: integer().notNull(),
+    allergens: text().array().notNull(),
+    price: integer().notNull(),
+    prep_minutes: integer().notNull(),
+    rating: doublePrecision().notNull(),
+  },
+  (table) => [index("dishes_restaurant_id_idx").on(table.restaurant_id)],
+);

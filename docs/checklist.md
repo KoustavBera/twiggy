@@ -1,4 +1,4 @@
-A complete log of what has been done, created, updated, removed or reset:
+Completed work and planned checks. See the [roadmap](roadmap.md) for acceptance criteria.
 
 ## Gate 1 · Phases 1 and 2
 
@@ -40,3 +40,29 @@ A complete log of what has been done, created, updated, removed or reset:
 - [x] Ran CI and the production build.
 - [x] Verified live MCP discovery, two-user isolation, rejected foreign user arguments, unchanged stored cart on repeat reads, and synthetic account cleanup.
 - [x] Documented how to exercise signup and email confirmation. The user completed the real-inbox check under 1.4.
+
+### Gate 1.6 · Direct MCP and Inspector
+
+- [x] Implemented the model-free direct Python suite and verified it against production.
+- [x] Used MCP Inspector 2.20.0 over public HTTPS to discover and call `view_cart`. It matched the Python result and rejected an invalid bearer.
+- [x] Recorded the commands, timing and response size. `make ci` passed.
+- [ ] Repository creation after unlock remains unverified under 1.1. The supplied organizer brief omitted the unlock time.
+
+## Gate 2 · First conversational order and hybrid search
+
+- [x] **2.1** Added Drizzle catalogue tables, a dish-to-restaurant foreign key and indexes for city and menu lookup. Applied migration `0003_catalogue` to the configured Twiggy Supabase project.
+- [x] **2.1** Ran `make db-seed` twice. The first run inserted 120 restaurants and 3,000 dishes. The second inserted zero rows. Both verified every field, original ID, restaurant link and all 430 zero-spice dishes. The JSON fixtures were unchanged.
+- [ ] **2.2–2.3** Verify profiles, then test shared SQL eligibility, totals and ETA.
+- [ ] **2.4–2.4a** Verify keyword search through MCP and save the SQL-only baseline with zero embedding calls.
+- [ ] **2.4b–2.4c** Document model and storage choices, index all 3,000 dishes and verify reuse and invalidation.
+- [ ] **2.4d–2.4e** Verify exact and filter-only bypass, real semantic retrieval, mixed constraints, deduplication and stable ranking.
+- [ ] **2.4f–2.4g** Verify cache reuse across different profiles with fresh eligibility, then test safe, visible SQL fallback.
+- [ ] **2.5–2.5b** Verify full and targeted menus, personalized flags, injection resistance and rejected unsafe adds.
+- [ ] **2.6** Verify deployed discovery directly before checking streaming Genie results and clarification.
+- [ ] **2.7–2.9** Verify cart persistence, preview expiry and standard checkout in both clients. Decline creates no order. Block high-value placement.
+- [ ] **2.10** Save comparable SQL and hybrid reports with the five M6 metrics and separate evidence of vector use and fallback.
+
+## Gate 4 · Retrieval optimization
+
+- [ ] **4.1–4.2e** Replay both modes after Gate 3. Tune routing, indexing, cache, fusion and fallback separately using the [benchmark protocol](roadmap.md#benchmark-protocol).
+- [ ] **4.2f–4.7** Verify substitutions, explanations, recovery and Genie interactions. Record held-out gains, regressions and a fixed failure with zero safety violations.

@@ -24,6 +24,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from direct_mcp import run_direct
+
 ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_INTENTS_PATH = ROOT / "data" / "intents.json"
 DEFAULT_RESULTS_DIR = ROOT / "evals" / "results"
@@ -126,21 +128,22 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
-    intents = load_intents(args.intents)
-
     if args.mode == "dry-run":
-        report = run_dry(intents, args.max_intents)
+        report = run_dry(load_intents(args.intents), args.max_intents)
         if args.output_dir is not None:
             path = write_report(report, args.output_dir)
             print(f"  Report saved:   {path}")
         return 0
 
-    base_url = os.getenv("MCP_BASE_URL", "http://localhost:3000").rstrip("/")
-    print(
-        f"Mode '{args.mode}' is wired for target {base_url}, but live MCP/Genie endpoints "
-        "are not implemented yet (Gates 1–4). Run '--mode dry-run' until Gate 1 passes.",
-        file=sys.stderr,
-    )
+    if args.mode == "direct":
+        report = run_direct(os.getenv("MCP_BASE_URL", "http://localhost:3000"))
+        print(json.dumps(report, indent=2))
+        if args.output_dir is not None:
+            path = write_report(report, args.output_dir)
+            print(f"  Report saved:   {path}")
+        return 0 if report["passed"] else 1
+
+    print("End-to-end Genie evaluation is pending Gate 2.", file=sys.stderr)
     return 2
 
 

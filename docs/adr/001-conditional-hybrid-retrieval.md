@@ -1,6 +1,10 @@
 # 001 · Conditional hybrid retrieval for search_restaurants
 
-**Accepted design.** The [product brief](../idea.md) defines the client experience. [Gate 4](../roadmap.md) covers evaluation. The embedding model, storage and fusion weights remain open.
+**Accepted design.** The [product brief](../idea.md) defines the client experience. [Gate 2](../roadmap.md#gate-2--first-conversational-order-m1m6) delivers working hybrid search and a reproducible SQL baseline. Gate 4 optimizes both retrieval quality and cost against the [benchmark protocol](../roadmap.md#benchmark-protocol).
+
+Use server configuration to select `RETRIEVAL_MODE=sql` or `RETRIEVAL_MODE=hybrid` behind the same API and MCP contracts. SQL mode never requires embeddings. Hybrid mode must demonstrate a real eligible vector match through deployed MCP. Record fallback separately so a provider outage cannot pass that check. Use deterministic fixtures for offline tests.
+
+Decide the embedding model, dimensions, storage and initial fusion weights during Gate 2. Evaluate pgvector in the existing Supabase database first. Record the choices and versions with the baseline before tuning.
 
 Exact catalogue requests benefit from predictable keyword matches. Descriptive requests may express preferences that never appear in dish names. Use one MCP search tool with structured filters and optional query text. Route inside the shared search service so all clients benefit without an extra LLM decision.
 

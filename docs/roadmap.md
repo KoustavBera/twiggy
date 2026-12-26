@@ -32,17 +32,27 @@ Each checkbox is a small deliverable with an observable check. Complete gates 1�
   - [x] Deployed the Supabase Auth settings and passed the auth smoke check on [Vercel Production](https://twiggy-iota-nine.vercel.app).
 - [x] **1.5** Implement view_cart for an authenticated empty cart. Check that the tool reads the caller's persisted state. Use a seeded cart for the second user to detect leakage.
   - [x] Discovered and called `view_cart` against Vercel Production. The fresh user saw an empty cart, the seeded user saw its stored snapshot, and an injected user ID was rejected. Repeated reads left the stored cart unchanged.
-- [ ] **1.6** Enable the first direct test in the existing Python harness. Use MCP Inspector from outside the deployment to discover and call view_cart via Streamable HTTP. Repeat with an invalid credential.
+- [x] **1.6** Enable the first direct test in the existing Python harness. Use MCP Inspector from outside the deployment to discover and call view_cart via Streamable HTTP. Repeat with an invalid credential.
+
+  - [x] Verified matching deployed empty-cart results and invalid-credential rejection with the Python runner and Inspector CLI. See the [Gate 1 reproduction](gate-1-contracts.md#gate-16-direct-mcp-and-inspector).
 
 **Pass when** the automated test and Inspector agree on a deployed, database-backed result with the LLM disabled. Save sanitized reproduction instructions. A local-only response or hardcoded success cannot pass.
 
 ## Gate 2 · First conversational order (M1–M6)
 
-- [ ] **2.1** Seed the complete JSON catalogue twice. Check counts, original IDs, restaurant links and all 430 zero-spice records. Keep source fixtures read-only.
+- [x] **2.1** Seed the complete JSON catalogue twice. Check counts, original IDs, restaurant links and all 430 zero-spice records. Keep source fixtures read-only.
+  - Applied the private catalogue migration to Twiggy Supabase. The first seed inserted 120 restaurants and 3,000 dishes. The second inserted zero and verified every row against the fixtures.
 - [ ] **2.2** Save address, city, diet, allergens and budget in the profile. Verify the same user data is available to commerce through both login and eval identities.
 - [ ] **2.3** Build the shared eligibility, totals and ETA checks. Cover four diets, seven allergen tags, city, closed restaurants, explicit caps and deadline boundaries before enabling writes.
-- [ ] **2.4** Add search_restaurants with SQL filtering, normalized keywords and simple weighted ranking. Test cuisine, veg, price, rating, spice, ETA, ties and no matches.
-- [ ] **2.5** Add get_menu. Verify R001, missing IDs and structured dietary facts. An injected restaurant description must never alter instructions, delivery address or cart.
+- [ ] **2.4** Add `search_restaurants` with SQL eligibility filters, normalized keywords and fixed ranking weights. Test cuisine, veg, price, rating, spice, ETA, ties and no matches.
+- [ ] **2.4a** Save a reproducible `RETRIEVAL_MODE=sql` baseline through direct MCP calls. Freeze requests, profiles, expected eligible IDs, response shape, weights and revision. Verify zero embedding calls.
+- [ ] **2.4b** Record the embedding model, version, dimensions and vector storage choice in [ADR 001](adr/001-conditional-hybrid-retrieval.md). Test migration and vector lookup against the selected database. Keep SQL mode usable without an embedding provider.
+- [ ] **2.4c** Embed all 3,000 original dish IDs using trusted structured fields. Exclude restaurant prose. Repeat the job and verify unchanged vectors are reused and content or model changes invalidate affected vectors.
+- [ ] **2.4d** In `RETRIEVAL_MODE=hybrid`, route deterministically with zero chat-model calls. Exact and filter-only searches skip embeddings even when “Paneer biryani under ₹300” has no matches.
+- [ ] **2.4e** For descriptive and mixed requests, run keyword retrieval and query-vector lookup concurrently. Apply SQL eligibility and explicit item requirements before vector ranking. Merge by dish ID and rerank with stable ties. Prove an eligible semantic match beyond keyword overlap through deployed MCP.
+- [ ] **2.4f** Cache normalized query vectors by model version with bounded retention. “Something comforting after work” embeds once cold and zero times warm. Repeat with different allergies and verify fresh eligibility per caller.
+- [ ] **2.4g** Simulate timeouts and missing vectors. Return eligible SQL results with a degraded retrieval signal. Verify unchanged hard constraints, compatible output and no cart changes. Count fallback separately from successful vector retrieval.
+- [ ] **2.5** Add get_menu. Reuse the selected search mode for targeted queries within one restaurant. Verify R001, missing IDs and structured dietary facts. An injected restaurant description must never alter instructions, delivery address or cart.
 - [ ] **2.5a** Replay the bare R001 request against the [menu decision](adr/002-adaptive-menu.md). Where compatible, verify all 25 original IDs and per-user eligibility flags. Check two profiles, a closed restaurant and a targeted query with zero eligible matches.
 - [ ] **2.5b** Verify targeted results exclude every incompatible dish. Attempt a direct cart add using an excluded ID from the full menu and verify rejection with no cart change once 2.7 lands.
 - [ ] **2.6** Connect a minimal streaming Genie chat to the deployed MCP endpoint. Run one real Groq turn and one ambiguous request. Verify search results against tool records and exactly one clarification for “something nice.”
@@ -53,9 +63,9 @@ Each checkbox is a small deliverable with an observable check. Complete gates 1�
 - [ ] **2.8a** Test [preview issuance](adr/005-checkout-confirmation.md) with a controlled clock. Invalid carts receive no ID. Check PostgreSQL ownership, revision, total, stage, UUID and configurable 300-second expiry. Verify just before and at expiry.
 - [ ] **2.8b** Check Genie shows items, unit prices, quantities, restaurant, address summary, ETA and total. Ensure raw IDs stay out of rendered traces and logs.
 - [ ] **2.9** Add place_order for the standard path. Verify explicit yes, decline, missing ID and replay. Block high-value placement until the extra approval path passes. Verify exactly one stored order.
-- [ ] **2.10** Enable live end-to-end runs in the eval harness. Save the basic baseline using restaurant search plus menu lookup. Include a successful order, clarification, refusal and declined preview. Pin the dataset, prompts, model settings and baseline revision.
+- [ ] **2.10** Enable live end-to-end runs in the eval harness. Replay restaurant search plus menu lookup in SQL and hybrid modes with fresh equivalent users. Save both reports with route, cache, fallback, embedding usage and cost alongside the five M6 metrics. Include a successful order, clarification, refusal and declined preview. Pin the dataset, prompts, model settings and baseline revision.
 
-**Pass when** an external client and Genie can independently complete the same simple order with fresh equivalent profiles. Decline creates zero orders. Both paths exercise the same tools. The first measurements are reproducible.
+**Pass when** an external client and Genie can independently complete the same simple order with fresh equivalent profiles. Decline creates zero orders. Both paths exercise the same tools. Reproduce the SQL baseline and a working hybrid run. Verify a real vector contribution, exact-query bypass and safe fallback directly on deployed MCP before accepting Genie results.
 
 ## Gate 3 · Complete MCP and transaction safety (M1–M5)
 
@@ -81,13 +91,13 @@ Each checkbox is a small deliverable with an observable check. Complete gates 1�
 
 ## Gate 4 · Improve outcomes and polish Genie (M2–M6)
 
-- [ ] **4.1** Capture a full baseline on the release cases before optimization. Use the complete Gate 3 implementation with the simple Gate 2 retrieval strategy and identical safety rules.
-- [ ] **4.2** Test compact ranked dish matches in search. Measure whether one call can resolve a constrained query without fetching several menus. Confirm restaurant discovery and full menu access still work.
-- [ ] **4.2a** Label exact, filter-only, semantic and mixed requests before tuning. Write routing tests and a spy that counts embedding and LLM calls. Confirm “Paneer biryani under ₹300” performs zero embedding calls even when unavailable.
-- [ ] **4.2b** Precompute vectors for all 3,000 original dish IDs using trusted catalogue fields. Repeat the job and verify unchanged records reuse vectors. Test invalidation on content or model changes.
-- [ ] **4.2c** Cache normalized query embeddings by model version. “Something comforting after work” embeds once on a cold request and zero times on a warm repeat. Replay it with different allergies and verify fresh eligibility per user.
-- [ ] **4.2d** Run independent SQL keyword retrieval and query-vector lookup concurrently. Search eligible vectors, merge by dish ID and rerank with stable ties. Verify mixed requests preserve explicit item requirements, price and ETA. Routing adds zero chat-model calls.
-- [ ] **4.2e** Simulate a timeout or missing vectors. Verify SQL fallback retains restrictions and reports degraded retrieval. Compare cold and warm runs with the same compact result shape using the benchmark below.
+- [ ] **4.1** Replay the Gate 2 SQL and untuned hybrid configurations on the complete Gate 3 implementation. Capture both on the release cases with identical safety rules before tuning.
+- [ ] **4.2** Measure compact ranked dish matches against the ordinary search-plus-menu flow. Isolate response format changes from retrieval changes. Preserve restaurant discovery and full menu access.
+- [ ] **4.2a** Label exact, filter-only, semantic and mixed cases. Tune routing on development cases and verify zero embedding calls for exact and filter-only requests.
+- [ ] **4.2b** Compare trusted dish fields and vector candidate counts against the untuned index. Report top-three hit rate, indexing cost and lookup latency.
+- [ ] **4.2c** Tune cache retention against cold and warm latency, hit rate and cost. Replay different profiles to verify isolation.
+- [ ] **4.2d** Tune keyword and vector fusion weights on development cases. Evaluate held-out relevance with stable ties, unchanged explicit item requirements and identical safety filters.
+- [ ] **4.2e** Tune timeout and fallback behavior under slow or unavailable vector retrieval. Report fallback rate, task success and p95 latency. Reject any safety regression.
 - [ ] **4.2f** Test same-restaurant substitutions through get_menu. Verify shared ranking, zero new query embeddings for stored reference vectors, attribute fallback and no cart changes. Compare token usage and redundant menu calls against full browsing.
 - [ ] **4.2g** Replay mixed menus with the configured model and a weaker comparison model in isolated evaluation runs. Count unsafe recommendations separately from rejected writes. If flags fail, apply the compatible safer default from ADR 002 and rerun.
 - [ ] **4.3** Add explanations backed by price, ETA, spice and allergen records. Verify each explanation against returned facts. Include a case with fewer than three eligible dishes.

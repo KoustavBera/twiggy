@@ -15,7 +15,8 @@
     "test": "node --import tsx --test tests/*.test.ts",
     "db:migrate": "node --import tsx scripts/profile-persistence.ts migrate",
     "db:verify-profile": "node --import tsx scripts/profile-persistence.ts verify",
-    "auth:smoke": "node --import tsx scripts/auth-smoke.ts"
+    "auth:smoke": "node --import tsx scripts/auth-smoke.ts",
+    "db:seed": "node --import tsx scripts/seed-catalogue.ts"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1",

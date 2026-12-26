@@ -47,3 +47,35 @@ The [Production smoke check](https://twiggy-iota-nine.vercel.app) passed for fre
 The Auth smoke command now also discovers `view_cart`, compares an empty account with a separate seeded account, rejects a caller-supplied user ID and verifies the persisted snapshot after repeated reads. On Vercel Production, the empty response was 220 bytes in 1,419 ms and the first seeded response was 357 bytes in 1,881 ms. These one-run timings include HTTP and authentication.
 
 Gate 1.5 persists cart snapshots privately by authenticated owner and keeps checkout disabled. Catalogue-backed validation and cart mutations land in Gate 2.
+
+## Gate 1.6 direct MCP and Inspector
+
+Run the Python suite against production without an LLM or local credentials. It obtains a fresh synthetic eval identity and checks authentication, MCP initialization, tool schemas and the stored empty cart.
+
+```sh
+MCP_BASE_URL=https://twiggy-iota-nine.vercel.app make test-mcp
+MCP_BASE_URL=https://twiggy-iota-nine.vercel.app .twiggy/bin/python evals/runner.py --mode direct --output-dir evals/results
+```
+
+For the independent Inspector check, get a fresh token as described in the [README](../README.md#get-an-mcp-test-token). Save this configuration outside the repo in a temporary file readable only by your account. Substitute the token locally and remove the file when finished.
+
+```json
+{
+  "mcpServers": {
+    "twiggy": {
+      "type": "http",
+      "url": "https://twiggy-iota-nine.vercel.app/mcp",
+      "headers": {"Authorization": "Bearer <eval-token>"}
+    }
+  }
+}
+```
+
+```sh
+npx --yes @modelcontextprotocol/inspector@2.20.0 --cli --config /path/to/private-config.json --server twiggy --protocol-era legacy --stored-auth-only --method tools/list
+npx --yes @modelcontextprotocol/inspector@2.20.0 --cli --config /path/to/private-config.json --server twiggy --protocol-era legacy --stored-auth-only --method tools/call --tool-name view_cart
+```
+
+Repeat the list command with `Bearer invalid-credential`. Expect Inspector to exit unsuccessfully with `auth_required`. The Python suite expects HTTP 401 for invalid and missing credentials.
+
+On 26 December 2026, both clients discovered the typed tool and got an empty cart, total ₹0, revision 0 and checkout disabled. The Python call took 1,824 ms and returned 220 response bytes. This is one production observation, including network and authentication. Gate 1.5 separately verified that a different account could see its seeded cart without exposing that cart to the fresh account. Full intent evals and model metrics remain later gates.

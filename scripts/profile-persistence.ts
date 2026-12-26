@@ -1,38 +1,10 @@
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
-import { readFileSync } from "node:fs";
-import { parseEnv } from "node:util";
 import { eq } from "drizzle-orm";
 import { migrate } from "drizzle-orm/postgres-js/migrator";
-import { openDatabase } from "../backend/db/client";
+import { migrationDatabase } from "../backend/db/migration-target";
 import { hashProbeCredential } from "../backend/db/profile-persistence";
 import { profilePersistenceChecks } from "../backend/db/schema";
-
-function migrationDatabase() {
-  const { DIRECT_URL, NEXT_PUBLIC_SUPABASE_URL } = parseEnv(
-    readFileSync(".env", "utf8"),
-  );
-  const project = /^([a-z0-9]+)\.supabase\.co$/.exec(
-    URL.parse(NEXT_PUBLIC_SUPABASE_URL ?? "")?.hostname ?? "",
-  )?.[1];
-  const database = URL.parse(DIRECT_URL ?? "");
-  const directHost = `db.${project}.supabase.co`;
-  const poolerMatches =
-    database?.hostname.endsWith(".pooler.supabase.com") &&
-    database.username === `postgres.${project}` &&
-    database.port !== "6543";
-  if (
-    !project ||
-    !database ||
-    !["postgres:", "postgresql:"].includes(database.protocol) ||
-    (database.hostname !== directHost && !poolerMatches)
-  ) {
-    throw new Error(
-      "Check that DIRECT_URL targets the configured Supabase project",
-    );
-  }
-  return openDatabase(database.href);
-}
 
 async function verify(baseUrl: string) {
   const endpoint = new URL("/api/internal/profile-persistence", baseUrl);
@@ -113,7 +85,7 @@ async function main() {
       migrationsFolder: "backend/db/migrations",
       migrationsSchema: "twiggy_private",
     });
-    console.log("Applied Twiggy profile persistence migration.");
+    console.log("Applied Twiggy database migrations.");
   } finally {
     await close();
   }
