@@ -90,7 +90,8 @@ Completed work and planned checks. See the [roadmap](roadmap.md) for acceptance 
 - [x] **2.8** Direct MCP verified empty-cart rejection, a valid preview, and authoritative repricing at the ₹2,000/₹2,001 threshold. Run `node --import tsx scripts/preview-mcp-smoke.ts http://127.0.0.1:3102` with a local server, the Gate 2.8 migration applied, and the default 300-second TTL.
 - [x] **2.8a** Verified the persisted owner, revision, total, stage, UUID and expiry. Used explicit clock values just before and at expiry. Verified an idempotent add replay leaves previews active and a committed add revokes them.
 - [x] **2.8b** Rendered the panel's preview component from a direct MCP result and verified the required display fields and confirmation ID redaction. No browser replay or Groq calls. Cleaned up temporary users and catalogue fixtures.
-- [ ] **2.9** Verify standard checkout in both clients. Decline creates no order. Block high-value placement.
+- [x] **2.9** Direct MCP verified one stored order from an explicit ₹2,000 approval despite concurrent retries, and zero orders from preview alone or a ₹2,001 attempt. Verified confirmation rejection, live revalidation, cart clearing on success, and unchanged state on high-value rejection. The panel's Decline action sends no placement call. No browser replay or Groq calls.
+  - Reproduce against the local server with the Gate 2.9 migration and the default preview TTL using `node --import tsx scripts/preview-mcp-smoke.ts http://127.0.0.1:3102 --place`. The suite uses and removes temporary users and isolated catalogue fixtures.
 - [ ] **2.10** Save comparable SQL and hybrid reports with the five M6 metrics and separate evidence of vector use and fallback.
 
 ## Gate 4 · Retrieval optimization

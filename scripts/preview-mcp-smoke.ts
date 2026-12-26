@@ -16,11 +16,14 @@ import {
   orderPreviewDisplaySchema,
   orderPreviewSchema,
 } from "../backend/contracts/preview";
+import { placedOrderSchema } from "../backend/contracts/order";
 import { migrationDatabase } from "../backend/db/migration-target";
 import {
   carts,
   dishes,
   orderPreviews,
+  orders,
+  profiles,
   restaurants,
 } from "../backend/db/schema";
 import {
@@ -33,6 +36,7 @@ import { OrderPreviewDetails } from "../frontend/order-preview";
 const origin = new URL(process.argv[2] ?? "http://127.0.0.1:3103");
 assert.ok(origin.protocol === "http:" && origin.hostname === "127.0.0.1");
 const endpoint = new URL("/mcp", origin);
+const checkPlacement = process.argv.includes("--place");
 let step = "setup";
 
 async function run() {
@@ -101,6 +105,24 @@ async function run() {
     orderPreviewSchema.parse(
       await callCartTool(token, "preview_order", {}, endpoint),
     );
+  const place = async (token: string, confirmation_id: string) =>
+    placedOrderSchema.parse(
+      await callCartTool(token, "place_order", { confirmation_id }, endpoint),
+    );
+  const placedRows = (owner: string) =>
+    db.select().from(orders).where(eq(orders.userId, owner));
+  const confirmationRow = async (owner: string, confirmationId: string) =>
+    (
+      await db
+        .select()
+        .from(orderPreviews)
+        .where(
+          and(
+            eq(orderPreviews.userId, owner),
+            eq(orderPreviews.confirmationId, confirmationId),
+          ),
+        )
+    )[0];
   const previewRows = (owner: string) =>
     db.select().from(orderPreviews).where(eq(orderPreviews.userId, owner));
   const storedCart = async (owner: string) =>
@@ -131,6 +153,48 @@ async function run() {
           tool.outputSchema,
       ),
     );
+    if (checkPlacement) {
+      step = "placement discovery, auth, and argument validation";
+      assert.ok(
+        result.tools.some(
+          (tool: {
+            name: string;
+            inputSchema?: object;
+            outputSchema?: object;
+          }) =>
+            tool.name === "place_order" &&
+            tool.inputSchema &&
+            tool.outputSchema,
+        ),
+      );
+      const body = {
+        jsonrpc: "2.0",
+        id: 4,
+        method: "tools/call",
+        params: { name: "place_order", arguments: {} },
+      };
+      assert.equal((await post(endpoint, body)).status, 401);
+      for (const args of [
+        {},
+        { confirmation_id: "malformed" },
+        { confirmation_id: randomUUID(), user_id: other.userId },
+      ]) {
+        const res = await post(
+          endpoint,
+          { ...body, params: { ...body.params, arguments: args } },
+          owner.token,
+        );
+        assert.equal(res.status, 200);
+        const reply = await res.json();
+        assert.ok(reply.error || reply.result?.isError);
+      }
+      await assert.rejects(
+        () => place(owner.token, randomUUID()),
+        assertErrorCode("confirmation_invalid"),
+      );
+      assert.equal((await placedRows(owner.userId)).length, 0);
+      step = "empty preview";
+    }
     await assert.rejects(
       () => preview(owner.token),
       assertErrorCode("cart_empty"),
@@ -256,6 +320,22 @@ async function run() {
     assert.equal((await previewRows(other.userId)).length, 0);
     assert.deepEqual(await storedCart(owner.userId), added);
 
+    if (checkPlacement) {
+      step = "preview without approval and cross-user confirmation";
+      assert.ok(!trace.includes("place_order"));
+      assert.equal((await placedRows(owner.userId)).length, 0);
+      await assert.rejects(
+        () => place(other.token, quote.confirmation_id),
+        assertErrorCode("confirmation_invalid"),
+      );
+      assert.equal((await placedRows(other.userId)).length, 0);
+      assert.equal(
+        (await confirmationRow(owner.userId, quote.confirmation_id)).consumedAt,
+        null,
+      );
+      assert.deepEqual(await storedCart(owner.userId), added);
+    }
+
     step = "authoritative repricing and high-value flag";
     await db.update(dishes).set({ price: 2001 }).where(eq(dishes.id, dishId));
     const high = await preview(owner.token);
@@ -264,6 +344,20 @@ async function run() {
     assert.equal(high.items[0].unit_price, 2001);
     assert.equal(high.revision, added.revision);
     assert.deepEqual(await storedCart(owner.userId), added);
+
+    if (checkPlacement) {
+      step = "high-value approval is blocked without consuming the preview";
+      await assert.rejects(
+        () => place(owner.token, high.confirmation_id),
+        assertErrorCode("high_value_checkout_unavailable"),
+      );
+      const blocked = await confirmationRow(owner.userId, high.confirmation_id);
+      assert.equal(blocked.consumedAt, null);
+      assert.equal(blocked.revokedAt, null);
+      assert.equal(blocked.stage, 1);
+      assert.equal((await placedRows(owner.userId)).length, 0);
+      assert.deepEqual(await storedCart(owner.userId), added);
+    }
 
     step =
       "idempotent replay leaves previews active; committed cart edit revokes them";
@@ -301,6 +395,164 @@ async function run() {
     console.log(
       "Direct preview MCP checks passed, including expiry, repricing, edit revocation and newly closed restaurant rejection.",
     );
+
+    if (checkPlacement) {
+      step = "placement rejects stale confirmation after cart edit";
+      await assert.rejects(
+        () => place(owner.token, quote.confirmation_id),
+        assertErrorCode("confirmation_changed"),
+      );
+      await db
+        .update(restaurants)
+        .set({ is_open: true })
+        .where(eq(restaurants.id, restaurantId));
+      await db.update(dishes).set({ price: 1000 }).where(eq(dishes.id, dishId));
+
+      step = "placement rejects a controlled expired confirmation";
+      const expiring = await preview(owner.token);
+      const now = Date.now();
+      await db
+        .update(orderPreviews)
+        .set({
+          issuedAt: new Date(now - 301_000),
+          expiresAt: new Date(now - 1000),
+        })
+        .where(
+          and(
+            eq(orderPreviews.userId, owner.userId),
+            eq(orderPreviews.confirmationId, expiring.confirmation_id),
+          ),
+        );
+      await assert.rejects(
+        () => place(owner.token, expiring.confirmation_id),
+        assertErrorCode("confirmation_expired"),
+      );
+      assert.equal(
+        (await confirmationRow(owner.userId, expiring.confirmation_id))
+          .consumedAt,
+        null,
+      );
+
+      step = "placement rechecks closure and changed quote";
+      const reviewed = await preview(owner.token);
+      assert.equal(reviewed.total, 2000);
+      await db
+        .update(restaurants)
+        .set({ is_open: false })
+        .where(eq(restaurants.id, restaurantId));
+      await assert.rejects(
+        () => place(owner.token, reviewed.confirmation_id),
+        assertErrorCode("restaurant_closed"),
+      );
+      await db
+        .update(restaurants)
+        .set({ is_open: true })
+        .where(eq(restaurants.id, restaurantId));
+      await db.update(dishes).set({ price: 999 }).where(eq(dishes.id, dishId));
+      await assert.rejects(
+        () => place(owner.token, reviewed.confirmation_id),
+        assertErrorCode("confirmation_changed"),
+      );
+      await db.update(dishes).set({ price: 1000 }).where(eq(dishes.id, dishId));
+
+      step =
+        "placement rejects a changed destination at the same total and ETA";
+      const [saved] = await db
+        .select({ preferences: profiles.preferences })
+        .from(profiles)
+        .where(eq(profiles.userId, owner.userId));
+      await db
+        .update(profiles)
+        .set({
+          preferences: {
+            ...saved.preferences,
+            address: { ...address, label: "Different delivery address" },
+          },
+        })
+        .where(eq(profiles.userId, owner.userId));
+      await assert.rejects(
+        () => place(owner.token, reviewed.confirmation_id),
+        assertErrorCode("confirmation_changed"),
+      );
+      await db
+        .update(profiles)
+        .set({ preferences: saved.preferences })
+        .where(eq(profiles.userId, owner.userId));
+      assert.equal((await placedRows(owner.userId)).length, 0);
+      assert.equal(
+        (await confirmationRow(owner.userId, reviewed.confirmation_id))
+          .consumedAt,
+        null,
+      );
+      assert.deepEqual(await storedCart(owner.userId), edit);
+
+      step = "explicit placement at ₹2,000 under concurrent retries";
+      const approved = await preview(owner.token);
+      const sibling = await preview(owner.token);
+      assert.equal(approved.total, 2000);
+      assert.equal(approved.double_confirmation_required, false);
+      assert.equal((await placedRows(owner.userId)).length, 0);
+      const concurrent = await Promise.allSettled([
+        place(owner.token, approved.confirmation_id),
+        place(owner.token, approved.confirmation_id),
+      ]);
+      const successful = concurrent.flatMap((outcome) =>
+        outcome.status === "fulfilled" ? [outcome.value] : [],
+      );
+      const denied = concurrent.flatMap((outcome) =>
+        outcome.status === "rejected" ? [outcome.reason] : [],
+      );
+      assert.equal(successful.length, 1);
+      assert.equal(denied.length, 1);
+      assert.ok(assertErrorCode("confirmation_used")(denied[0]));
+      const [receipt] = successful;
+      assert.equal(receipt.total, approved.total);
+      assert.equal(receipt.eta_minutes, approved.eta_minutes);
+      assert.equal(receipt.status, "PLACED");
+      assert.equal(receipt.can_cancel, true);
+      assert.ok(!Object.hasOwn(receipt, "confirmation_id"));
+      await assert.rejects(
+        () => place(owner.token, approved.confirmation_id),
+        assertErrorCode("confirmation_used"),
+      );
+      await assert.rejects(
+        () => place(owner.token, sibling.confirmation_id),
+        assertErrorCode("confirmation_changed"),
+      );
+      const persisted = await placedRows(owner.userId);
+      assert.equal(persisted.length, 1);
+      assert.ok(persisted[0].id === receipt.order_id);
+      assert.ok(persisted[0].confirmationId === approved.confirmation_id);
+      assert.equal(persisted[0].quote.order.total, approved.total);
+      assert.equal(
+        persisted[0].expectedDeliveryAt.getTime() -
+          persisted[0].placedAt.getTime(),
+        approved.eta_minutes * 60_000,
+      );
+      assert.ok(
+        (await confirmationRow(owner.userId, approved.confirmation_id))
+          .consumedAt instanceof Date,
+      );
+      assert.ok(
+        (await confirmationRow(owner.userId, sibling.confirmation_id))
+          .revokedAt instanceof Date,
+      );
+      const cleared = cartSnapshotSchema.parse(
+        await callCartTool(owner.token, "view_cart", {}, endpoint),
+      );
+      assert.deepEqual(cleared.items, []);
+      assert.equal(cleared.revision, edit.revision + 1);
+      const [clearedRow] = await db
+        .select()
+        .from(carts)
+        .where(eq(carts.userId, owner.userId));
+      assert.deepEqual(clearedRow.constraints, {});
+      assert.equal(clearedRow.approvedTotal, null);
+      assert.equal((await placedRows(other.userId)).length, 0);
+      console.log(
+        "Direct placement MCP checks passed. Exactly one ₹2,000 order after explicit approval and concurrent retries, zero ₹2,001 orders.",
+      );
+    }
   } finally {
     globalThis.fetch = rawFetch;
     try {
