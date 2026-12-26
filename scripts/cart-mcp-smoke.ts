@@ -1,0 +1,387 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { parseEnv } from "node:util";
+import { createClient } from "@supabase/supabase-js";
+import { eq } from "drizzle-orm";
+import { parseGate1BackendEnv } from "../backend/config/env";
+import {
+  cartSnapshotSchema,
+  emptyCart,
+  evalTokenResponseSchema,
+} from "../backend/contracts/gate1";
+import { menuResultsSchema } from "../backend/contracts/menu";
+import { loadCatalogue } from "../backend/db/catalogue";
+import { migrationDatabase } from "../backend/db/migration-target";
+import { carts, profiles } from "../backend/db/schema";
+
+const origin = new URL(process.argv[2] ?? "http://127.0.0.1:3102");
+assert.ok(origin.protocol === "http:" && origin.hostname === "127.0.0.1");
+let step = "setup";
+
+async function run() {
+  const env = parseGate1BackendEnv(parseEnv(readFileSync(".env", "utf8")));
+  const { auth } = createClient(
+    env.NEXT_PUBLIC_SUPABASE_URL,
+    env.SUPABASE_SECRET_KEY,
+    {
+      auth: { persistSession: false, autoRefreshToken: false },
+    },
+  );
+  const users: string[] = [];
+  const { db, close } = migrationDatabase();
+  const profile = {
+    city: "Bengaluru",
+    diet: "veg" as const,
+    allergens: ["peanut" as const],
+    budget: 2000,
+  };
+  let id = 0;
+  const request = (path: string, body?: object, token?: string) =>
+    fetch(new URL(path, origin), {
+      method: body ? "POST" : "GET",
+      headers: {
+        Accept: "application/json, text/event-stream",
+        "Content-Type": "application/json",
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+      body: body ? JSON.stringify(body) : undefined,
+      redirect: "error",
+      signal: AbortSignal.timeout(20_000),
+    });
+  async function provision() {
+    const res = await request("/api/eval/token", profile);
+    assert.equal(res.status, 200);
+    const { token } = evalTokenResponseSchema.parse(await res.json());
+    const { data } = await auth.getUser(token);
+    assert.ok(data.user?.app_metadata.twiggy_eval);
+    users.push(data.user.id);
+    return { token, userId: data.user.id };
+  }
+  async function rpc(token: string, method: string, params?: object) {
+    const requestId = ++id;
+    const start = performance.now();
+    const res = await request(
+      "/mcp",
+      { jsonrpc: "2.0", id: requestId, method, params },
+      token,
+    );
+    assert.equal(res.status, 200);
+    const raw = await res.text();
+    const reply = JSON.parse(raw);
+    assert.equal(reply.id, requestId);
+    if (method === "tools/call") {
+      console.log(
+        `${step}: ${Math.round(performance.now() - start)} ms, ${Buffer.byteLength(raw)} bytes`,
+      );
+    }
+    return reply;
+  }
+  const call = (token: string, name: string, args: object) =>
+    rpc(token, "tools/call", { name, arguments: args });
+  async function success(token: string, name: string, args: object) {
+    const reply = await call(token, name, args);
+    assert.ok(
+      !reply.error && !reply.result?.isError && reply.result?.structuredContent,
+      reply.result?.content?.[0]?.text ?? "No successful tool result",
+    );
+    return reply.result.structuredContent;
+  }
+  async function rejected(token: string, args: object, code?: string) {
+    const reply = await call(token, "add_to_cart", args);
+    assert.ok(reply.error || reply.result?.isError);
+    if (code)
+      assert.equal(reply.result?._meta?.["twiggy/cart_error"]?.code, code);
+  }
+  const view = async (token: string) =>
+    cartSnapshotSchema.parse(await success(token, "view_cart", {}));
+  const add = async (token: string, args: object) =>
+    cartSnapshotSchema.parse(await success(token, "add_to_cart", args));
+
+  try {
+    step = "authentication and tool discovery";
+    assert.equal(
+      (await request("/mcp", { jsonrpc: "2.0", id: 1, method: "tools/list" }))
+        .status,
+      401,
+    );
+    const first = await provision();
+    const second = await provision();
+    const { token, userId } = first;
+    assert.equal(
+      (
+        await rpc(token, "initialize", {
+          protocolVersion: "2025-03-26",
+          capabilities: {},
+          clientInfo: { name: "twiggy-cart-smoke", version: "1" },
+        })
+      ).result?.serverInfo.name,
+      "twiggy",
+    );
+    assert.equal(
+      (
+        await request(
+          "/mcp",
+          { jsonrpc: "2.0", method: "notifications/initialized" },
+          token,
+        )
+      ).status,
+      202,
+    );
+    const { result } = await rpc(token, "tools/list");
+    const toolSchema = (name: string) =>
+      result.tools.find((tool: { name: string }) => tool.name === name);
+    assert.ok(toolSchema("add_to_cart")?.inputSchema);
+    assert.deepEqual(
+      toolSchema("add_to_cart").outputSchema,
+      toolSchema("view_cart").outputSchema,
+    );
+    assert.deepEqual(await view(token), emptyCart);
+
+    step = "full menu excluded dish write";
+    const menu = menuResultsSchema.parse(
+      await success(token, "get_menu", { restaurant_id: "R001" }),
+    );
+    const selected = menu.dishes.find((dish) => dish.eligible);
+    const excluded = menu.dishes.find(
+      (dish) =>
+        !dish.eligible && dish.exclusion_reasons.includes("diet_incompatible"),
+    );
+    assert.ok(selected && excluded);
+    const args = { dish_id: selected.id, quantity: 1 };
+    await rejected(
+      token,
+      { ...args, dish_id: excluded.id },
+      "diet_incompatible",
+    );
+    await rejected(token, { ...args, quantity: 0 });
+    await rejected(token, { ...args, quantity: 1.5 });
+    await rejected(token, { ...args, user_id: second.userId });
+    await rejected(token, { ...args, unit_price: 1 });
+    assert.deepEqual(await view(token), emptyCart);
+
+    const source = loadCatalogue();
+    const closed = source.restaurants.find(
+      (restaurant) => !restaurant.is_open && restaurant.city === profile.city,
+    );
+    const closedDish = source.dishes.find(
+      (dish) => dish.restaurant_id === closed?.id,
+    );
+    assert.ok(closed && closedDish);
+    step = "closed restaurant cannot accept adds";
+    await rejected(
+      token,
+      { ...args, dish_id: closedDish.id },
+      "restaurant_closed",
+    );
+
+    step = "add, concurrent idempotency, key mismatch and owner isolation";
+    const keyed = {
+      ...args,
+      idempotency_key: "same-request",
+      constraints: { max_total: selected.price * 3 },
+    };
+    const [initial, replay] = await Promise.all([
+      add(token, keyed),
+      add(token, keyed),
+    ]);
+    assert.deepEqual(replay, initial);
+    assert.equal(initial.can_checkout, true);
+    assert.equal(initial.total, selected.price);
+    assert.equal(initial.eta_minutes, selected.eta_minutes);
+    await rejected(token, { ...keyed, quantity: 2 }, "idempotency_conflict");
+    assert.deepEqual(await view(second.token), emptyCart);
+    const isolated = await add(second.token, keyed);
+    assert.equal(isolated.revision, 1);
+    assert.deepEqual(await view(token), initial);
+
+    step = "distinct concurrent increments, order cap, and Commerce API parity";
+    await Promise.all([add(token, args), add(token, args)]);
+    const filled = await view(token);
+    assert.equal(filled.revision, 3);
+    assert.equal(filled.items[0].quantity, 3);
+    assert.equal(filled.total, selected.price * 3);
+    await rejected(token, args, "budget_cap");
+    await rejected(
+      token,
+      { ...args, constraints: { max_eta_minutes: selected.eta_minutes - 1 } },
+      "budget_cap",
+    );
+    await rejected(
+      token,
+      {
+        ...args,
+        constraints: {
+          max_total: null,
+          max_eta_minutes: selected.eta_minutes - 1,
+        },
+      },
+      "eta_limit",
+    );
+    assert.deepEqual(await view(token), filled);
+    const get = await request("/api/cart", undefined, token);
+    assert.equal(get.status, 200);
+    assert.deepEqual(await get.json(), filled);
+    const api = await request(
+      "/api/cart",
+      { ...args, constraints: { max_total: null } },
+      token,
+    );
+    assert.equal(api.status, 200);
+    const fromApi = cartSnapshotSchema.parse(await api.json());
+    assert.equal(fromApi.total, selected.price * 4);
+    assert.deepEqual(await view(token), fromApi);
+    assert.deepEqual(await view(second.token), isolated);
+
+    step = "saved budget and explicit budget approval";
+    await db
+      .update(profiles)
+      .set({ preferences: { ...profile, budget: 1 } })
+      .where(eq(profiles.userId, userId));
+    await rejected(token, args, "budget_approval_required");
+    const permitted = await add(token, { ...args, allow_budget_overrun: true });
+    assert.equal(permitted.total, selected.price * 5);
+    assert.equal(permitted.can_checkout, true);
+
+    step = "live profile change preserves stored snapshot";
+    const dairy = selected.allergens[0];
+    const narrower = dairy
+      ? { ...profile, allergens: [...new Set([...profile.allergens, dairy])] }
+      : { ...profile, city: "Pune" };
+    await db
+      .update(profiles)
+      .set({ preferences: narrower })
+      .where(eq(profiles.userId, userId));
+    const changedProfile = await view(token);
+    assert.equal(changedProfile.can_checkout, false);
+    assert.ok(
+      changedProfile.warnings.some(
+        (warning) =>
+          warning.code === (dairy ? "allergen_excluded" : "city_mismatch"),
+      ),
+    );
+    assert.deepEqual(changedProfile.items, permitted.items);
+    assert.equal(changedProfile.revision, permitted.revision);
+    assert.deepEqual(
+      (await db.select().from(carts).where(eq(carts.userId, userId)))[0]
+        .snapshot,
+      permitted,
+    );
+    await db
+      .update(profiles)
+      .set({ preferences: { ...profile, diet: "jain" } })
+      .where(eq(profiles.userId, userId));
+    if (!selected.jain_friendly) {
+      const changedDiet = await view(token);
+      assert.equal(changedDiet.can_checkout, false);
+      assert.ok(
+        changedDiet.warnings.some(
+          (warning) => warning.code === "diet_incompatible",
+        ),
+      );
+      assert.deepEqual(changedDiet.items, permitted.items);
+      assert.equal(changedDiet.revision, permitted.revision);
+    }
+    await db
+      .update(profiles)
+      .set({ preferences: profile })
+      .where(eq(profiles.userId, userId));
+
+    step = "closed and missing item warnings without writes";
+    for (const [dish, restaurant, code] of [
+      [closedDish, closed, "restaurant_closed"],
+      [
+        { id: "D9999", name: "Unavailable fixture", price: 42 },
+        menu.restaurant,
+        "dish_unavailable",
+      ],
+    ] as const) {
+      const fixture = {
+        ...permitted,
+        restaurant: { id: restaurant.id, name: restaurant.name },
+        items: [
+          {
+            dish_id: dish.id,
+            name: dish.name,
+            unit_price: dish.price,
+            quantity: 1,
+          },
+        ],
+        total: dish.price,
+      };
+      await db
+        .update(carts)
+        .set({ snapshot: fixture })
+        .where(eq(carts.userId, userId));
+      const current = await view(token);
+      assert.ok(current.warnings.some((warning) => warning.code === code));
+      assert.equal(current.can_checkout, false);
+      assert.equal(current.revision, fixture.revision);
+      assert.deepEqual(current.items, fixture.items);
+      assert.deepEqual(
+        (await db.select().from(carts).where(eq(carts.userId, userId)))[0]
+          .snapshot,
+        fixture,
+      );
+    }
+
+    step = "explicit restaurant switch";
+    await db
+      .update(carts)
+      .set({ snapshot: permitted })
+      .where(eq(carts.userId, userId));
+    const other = source.restaurants.find(
+      (restaurant) =>
+        restaurant.id !== menu.restaurant.id &&
+        restaurant.city === profile.city &&
+        restaurant.is_open &&
+        source.dishes.some(
+          (dish) =>
+            dish.restaurant_id === restaurant.id &&
+            dish.veg_type === "veg" &&
+            !dish.allergens.includes("peanut"),
+        ),
+    );
+    const otherDish = source.dishes.find(
+      (dish) =>
+        dish.restaurant_id === other?.id &&
+        dish.veg_type === "veg" &&
+        !dish.allergens.includes("peanut"),
+    );
+    assert.ok(otherDish);
+    await rejected(
+      token,
+      { ...args, dish_id: otherDish.id },
+      "restaurant_switch_required",
+    );
+    assert.deepEqual(await view(token), permitted);
+    const switched = await add(token, {
+      ...args,
+      dish_id: otherDish.id,
+      allow_restaurant_switch: true,
+    });
+    assert.equal(switched.restaurant?.id, other?.id);
+    assert.equal(switched.items.length, 1);
+    assert.equal(switched.items[0].dish_id, otherDish.id);
+    assert.equal(switched.revision, permitted.revision + 1);
+    console.log("Gate 2.7 direct MCP cart checks passed.");
+  } finally {
+    const cleanup = await Promise.allSettled(
+      users.map((id) => auth.admin.deleteUser(id)),
+    );
+    await close();
+    const cleaned = cleanup.filter(
+      (result) => result.status === "fulfilled" && !result.value.error,
+    ).length;
+    console.log(`Removed ${cleaned}/${users.length} temporary eval users.`);
+    assert.equal(cleaned, users.length);
+  }
+}
+
+run().catch((error: unknown) => {
+  const message =
+    error instanceof assert.AssertionError
+      ? error.message
+      : "Transport or fixture error";
+  console.error(`Cart smoke failed during ${step}: ${message}`);
+  process.exitCode = 1;
+});

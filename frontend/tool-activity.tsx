@@ -96,7 +96,7 @@ function asCartResult(output: unknown): CartResult | null {
   return output as unknown as CartResult;
 }
 
-function DishRow({ dish }: { dish: SearchDish }) {
+function DishRow({ dish, onAddToCart }: { dish: SearchDish; onAddToCart?: (dishId: string) => void }) {
   const excluded = dish.eligible === false;
   return (
     <div className={`dish-row${excluded ? " is-excluded" : ""}`}>
@@ -148,6 +148,9 @@ function DishRow({ dish }: { dish: SearchDish }) {
           </div>
         )}
       </div>
+      {!excluded && onAddToCart && (
+        <button type="button" className="btn-ghost" aria-label={`Add one serving of ${dish.name}`} onClick={() => onAddToCart(dish.id)}>Add</button>
+      )}
     </div>
   );
 }
@@ -214,11 +217,13 @@ export function ToolActivityPill({
   state,
   input,
   output,
+  onAddToCart,
 }: {
   toolName: string;
   state: string;
   input: unknown;
   output: unknown;
+  onAddToCart?: (dishId: string) => void;
 }) {
   const [open, setOpen] = useState(false);
   const [showRaw, setShowRaw] = useState(false);
@@ -309,7 +314,7 @@ export function ToolActivityPill({
                     </div>
                     <div className="dish-list">
                       {rest.dishes.map((dish) => (
-                        <DishRow dish={dish} key={dish.id} />
+                        <DishRow dish={dish} key={dish.id} onAddToCart={onAddToCart} />
                       ))}
                     </div>
                   </div>
@@ -340,7 +345,7 @@ export function ToolActivityPill({
                 </div>
                 <div className="dish-list">
                   {menuData.dishes.slice(0, 12).map((dish) => (
-                    <DishRow dish={dish} key={dish.id} />
+                    <DishRow dish={dish} key={dish.id} onAddToCart={onAddToCart} />
                   ))}
                   {menuData.dishes.length > 12 && (
                     <p className="tool-muted-text">

@@ -381,7 +381,12 @@ async function run() {
         return reply.result;
       };
       check = "read seeded cart before fallback";
-      assert.deepEqual((await call("view_cart", {})).structuredContent, cart);
+      const liveCart = cartSnapshotSchema.parse(
+        (await call("view_cart", {})).structuredContent,
+      );
+      assert.deepEqual(liveCart.items, cart.items);
+      assert.equal(liveCart.total, cart.total);
+      assert.equal(liveCart.revision, cart.revision);
 
       const filters = {
         max_total: 300,
@@ -490,7 +495,10 @@ async function run() {
         );
         assert.ok(!audit.includes("blocked-fetch"));
         check = `cart after ${scenario.name}`;
-        assert.deepEqual((await call("view_cart", {})).structuredContent, cart);
+        assert.deepEqual(
+          (await call("view_cart", {})).structuredContent,
+          liveCart,
+        );
       }
       check = "persisted cart after fallback";
       const finalDatabase = migrationDatabase();

@@ -19,6 +19,7 @@ import {
 import type { OrderingProfile } from "../backend/contracts/profile";
 import { groqQuotaSchema, type GroqQuota } from "../backend/genie/quota";
 import { AuthScreen } from "./auth-screen";
+import { CartPanel, useCartPanel } from "./cart-panel";
 import {
   ArrowDownIcon,
   ArrowUpIcon,
@@ -134,6 +135,7 @@ function Conversation({
   onPrefillApplied,
   quota,
   onQuota,
+  onAddToCart,
 }: {
   token: string;
   conversationId: string;
@@ -144,6 +146,7 @@ function Conversation({
   onPrefillApplied: () => void;
   quota: GroqQuota | null;
   onQuota: (next: GroqQuota) => void;
+  onAddToCart: (dishId: string) => void;
 }) {
   const [draft, setDraft] = useState("");
   const [showScrollDown, setShowScrollDown] = useState(false);
@@ -416,6 +419,7 @@ function Conversation({
                           state={part.state}
                           input={part.input}
                           output={output}
+                          onAddToCart={onAddToCart}
                         />
                       );
                     }
@@ -507,6 +511,7 @@ function Conversation({
 
 export function Genie() {
   const [token, setToken] = useState<string | null>(null);
+  const cartPanel = useCartPanel(token);
   const [profile, setProfile] = useState<OrderingProfile | null>(null);
   const [showProfileModal, setShowProfileModal] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -575,6 +580,7 @@ export function Genie() {
   }
 
   function handleSignOut() {
+    cartPanel.reset();
     setToken(null);
     setProfile(null);
     setConversationId("");
@@ -819,6 +825,9 @@ export function Genie() {
           )}
 
           <div className="topbar-right">
+            <button type="button" className="icon-pill-btn" onClick={cartPanel.refresh}>
+              Cart{cartPanel.cart?.items.length ? ` · ₹${cartPanel.cart.total}` : ""}
+            </button>
             <button
               type="button"
               className="profile-chip-btn"
@@ -855,8 +864,11 @@ export function Genie() {
           onPrefillApplied={clearPrefill}
           quota={quota}
           onQuota={setQuota}
+          onAddToCart={cartPanel.add}
         />
       </div>
+
+      <CartPanel panel={cartPanel} />
 
       {showProfileModal && (
         <ProfileForm

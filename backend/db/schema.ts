@@ -14,6 +14,11 @@ import {
 import type { z } from "zod";
 import { embeddingModel } from "../contracts/embedding";
 import type { cartSnapshotSchema } from "../contracts/gate1";
+import type {
+  AddToCartArguments,
+  CartConstraints,
+  CartSnapshot,
+} from "../contracts/cart";
 import type { OrderingProfile } from "../contracts/profile";
 
 const privateSchema = pgSchema("twiggy_private");
@@ -37,7 +42,20 @@ export const carts = privateSchema.table("carts", {
   snapshot: jsonb("snapshot")
     .$type<z.infer<typeof cartSnapshotSchema>>()
     .notNull(),
+  constraints: jsonb().$type<CartConstraints>().notNull().default({}),
+  approvedTotal: doublePrecision("approved_total"),
 });
+
+export const cartAddRequests = privateSchema.table(
+  "cart_add_requests",
+  {
+    userId: uuid("user_id").notNull(),
+    key: text().notNull(),
+    args: jsonb().$type<AddToCartArguments>().notNull(),
+    result: jsonb().$type<CartSnapshot>().notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.userId, table.key] })],
+);
 
 export const restaurants = privateSchema.table(
   "restaurants",

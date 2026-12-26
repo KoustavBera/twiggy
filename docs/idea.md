@@ -192,6 +192,6 @@ The [six-phase roadmap](roadmap.md) owns task status and acceptance criteria. Ea
 
 ## Decisions for review
 
-1. **Constraint lifetime.** How should external clients carry request-only allergies, deadlines and budgets across calls? Propose retaining supplied restrictions on the active cart, treating explicit caps as hard and asking before exceeding a profile default. A server can enforce only the profile and constraints communicated to it.
+1. **Constraint lifetime.** Gate 2.7 retains explicit order restrictions on the active cart and treats explicit caps as hard. The saved default budget requires permission to exceed. Search and browse constraints remain scoped to discovery. See [ADR 003](adr/003-cart-actions.md).
 
 Treat ETA constants, UI layout, cancellation timing and library wiring as documented defaults unless organizer guidance or a failing evaluation calls for review.

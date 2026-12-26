@@ -24,4 +24,4 @@ Phase 3 uses hosted Mem0 via server-only `backend/genie/memory.ts` (`mem0ai`) sc
 
 ## Boundaries
 
-Do not expose Genie memory or checkpoint state through commerce tools. Never checkpoint request credentials. Preserve [ADR 007](007-recommendation-filters.md) contracts and the existing consent rules. The lifetime of cart constraints across different MCP clients remains a separate Gate 3 decision.
+Do not expose Genie memory or checkpoint state through commerce tools. Never checkpoint request credentials. Preserve [ADR 007](007-recommendation-filters.md) contracts and the existing consent rules. Gate 2.7 scopes explicit order restrictions to the active cart across clients. See [ADR 003](003-cart-actions.md).

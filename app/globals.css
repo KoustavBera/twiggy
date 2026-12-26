@@ -371,28 +371,43 @@ button {
   justify-content: center;
 }
 
-.theme-toggle-btn {
-  position: relative;
+@property --wave-radius {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
 }
 
-.theme-toggle-btn::after {
-  content: "";
-  position: absolute;
+.theme-ripple {
+  position: fixed;
   inset: 0;
-  border: 1px solid currentColor;
-  border-radius: inherit;
+  z-index: 9999;
   pointer-events: none;
-  opacity: 0;
-  transform: scale(1.35);
-  transition:
-    transform 180ms ease-out,
-    opacity 180ms ease-out;
+  backdrop-filter: blur(5px);
+  -webkit-backdrop-filter: blur(5px);
+  background: radial-gradient(
+    circle at var(--origin),
+    transparent calc(var(--wave-radius) - 40px),
+    rgb(110 155 255 / 20%) calc(var(--wave-radius) - 4px),
+    rgb(144 190 255 / 65%) var(--wave-radius),
+    transparent calc(var(--wave-radius) + 4px)
+  );
+  mask-image: radial-gradient(
+    circle at var(--origin),
+    transparent calc(var(--wave-radius) - 85px),
+    black var(--wave-radius),
+    transparent calc(var(--wave-radius) + 40px)
+  );
+  animation: theme-wave 480ms ease-out forwards;
 }
 
-.theme-toggle-btn:active::after {
-  opacity: 0.55;
-  transform: scale(0.75);
-  transition: none;
+@keyframes theme-wave {
+  70% {
+    opacity: 1;
+  }
+  to {
+    --wave-radius: var(--reach);
+    opacity: 0;
+  }
 }
 
 .theme-icon-wrap {
@@ -2220,4 +2235,63 @@ button {
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
   }
+}
+
+.cart-panel {
+  width: min(30rem, calc(100% - 2rem));
+  max-height: min(38rem, calc(100% - 2rem));
+  margin: auto;
+  padding: 1.2rem;
+  color: var(--text);
+  background: var(--palette-bg);
+  border: 1px solid var(--border-strong);
+  border-radius: 20px;
+  box-shadow: var(--shadow-modal);
+  overflow-y: auto;
+}
+
+.cart-panel::backdrop {
+  background: var(--backdrop-bg);
+  backdrop-filter: blur(8px);
+}
+
+.cart-panel-head,
+.cart-panel-actions,
+.cart-items li {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.cart-panel h2,
+.cart-panel h3,
+.cart-panel p {
+  margin: 0.45rem 0;
+}
+
+.cart-items {
+  padding: 0;
+  list-style: none;
+}
+
+.cart-items li {
+  border-bottom: 1px solid var(--border);
+  padding: 0.45rem 0;
+}
+
+.cart-items li span:last-child {
+  white-space: nowrap;
+}
+
+.cart-panel-actions {
+  justify-content: flex-end;
+  margin-top: 1rem;
+}
+
+.dish-row:has(> button) {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
 }

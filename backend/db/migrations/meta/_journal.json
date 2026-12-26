@@ -36,6 +36,13 @@
       "when": 1798243200004,
       "tag": "0004_dish_embeddings",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1798243200005,
+      "tag": "0005_cart_mutations",
+      "breakpoints": true
     }
   ]
 }

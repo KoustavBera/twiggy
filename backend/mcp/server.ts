@@ -6,7 +6,8 @@ import {
   searchArgumentsSchema,
   searchResultsSchema,
 } from "../contracts/search";
-import { readCart } from "../commerce/cart";
+import { addToCart, cartErrorDetails, readCart } from "../commerce/cart";
+import { addToCartArgumentsSchema } from "../contracts/cart";
 import {
   cartSnapshotSchema,
   viewCartArgumentsSchema,
@@ -44,6 +45,45 @@ export async function serveMcp(
           content: [
             { type: "text", text: "Could not read your cart. Try again." },
           ],
+        };
+      }
+    },
+  );
+  server.registerTool(
+    "add_to_cart",
+    {
+      description:
+        "Add servings of a catalogue dish to your cart. Returns the current mutation snapshot with total in INR and ETA in minutes. Ask before approving a restaurant switch or default budget overrun.",
+      inputSchema: addToCartArgumentsSchema,
+      outputSchema: cartSnapshotSchema,
+      annotations: {
+        readOnlyHint: false,
+        destructiveHint: true,
+        idempotentHint: false,
+        openWorldHint: false,
+      },
+    },
+    async (input) => {
+      try {
+        const cart = await addToCart(principal.userId, input);
+        return {
+          content: [
+            {
+              type: "text",
+              text: `Cart updated. Total ₹${cart.total}, ETA ${cart.eta_minutes} min.`,
+            },
+          ],
+          structuredContent: cart,
+        };
+      } catch (error) {
+        const details = cartErrorDetails(
+          error,
+          "Could not update your cart. Try again.",
+        );
+        return {
+          isError: true,
+          content: [{ type: "text", text: details.message }],
+          _meta: { "twiggy/cart_error": details },
         };
       }
     },

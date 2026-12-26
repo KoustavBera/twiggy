@@ -1,6 +1,6 @@
 "use client";
 
-import { useSyncExternalStore } from "react";
+import { useSyncExternalStore, type MouseEvent } from "react";
 import { MoonIcon, SunIcon } from "./icons";
 
 type Theme = "dark" | "light";
@@ -39,6 +39,39 @@ export function toggleTheme() {
   listeners.forEach((listener) => listener());
 }
 
+export function rippleRadius(
+  x: number,
+  y: number,
+  width: number,
+  height: number,
+) {
+  return Math.hypot(Math.max(x, width - x), Math.max(y, height - y));
+}
+
+function handleToggle(event: MouseEvent<HTMLButtonElement>) {
+  let { clientX: x, clientY: y } = event;
+  if (event.detail === 0) {
+    const rect = event.currentTarget.getBoundingClientRect();
+    x = rect.left + rect.width / 2;
+    y = rect.top + rect.height / 2;
+  }
+  toggleTheme();
+
+  // Keep a single wave outside any clipped or blurred header.
+  document.querySelector(".theme-ripple")?.remove();
+  if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+
+  const wave = document.createElement("div");
+  wave.className = "theme-ripple";
+  wave.setAttribute("aria-hidden", "true");
+  wave.style.setProperty("--origin", `${x}px ${y}px`);
+  const radius = rippleRadius(x, y, window.innerWidth, window.innerHeight);
+  wave.style.setProperty("--reach", `${radius}px`);
+  wave.addEventListener("animationend", () => wave.remove());
+  wave.addEventListener("animationcancel", () => wave.remove());
+  document.body.append(wave);
+}
+
 export function ThemeToggle() {
   const theme = useSyncExternalStore(
     subscribeTheme,
@@ -54,7 +87,7 @@ export function ThemeToggle() {
         theme === "dark" ? "Switch to light mode" : "Switch to dark mode"
       }
       title={theme === "dark" ? "Light mode" : "Dark mode"}
-      onClick={toggleTheme}
+      onClick={handleToggle}
     >
       <span className="theme-icon-wrap">
         {theme === "dark" ? <SunIcon size={15} /> : <MoonIcon size={15} />}

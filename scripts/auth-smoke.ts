@@ -214,9 +214,25 @@ async function run() {
         tool?.inputSchema && tool?.outputSchema,
         "discovered typed view_cart",
       );
+      // Deployed Gate 1 servers still return the stored fixture until add_to_cart ships.
+      const hasCartWrites = inventory.result?.tools?.some(
+        (entry: { name: string }) => entry.name === "add_to_cart",
+      );
+      const liveSeeded = hasCartWrites
+        ? {
+            ...seeded,
+            eta_minutes: null,
+            warnings: [
+              {
+                code: "dish_unavailable",
+                message: "An item is no longer available.",
+              },
+            ],
+          }
+        : seeded;
       for (const [index, expected] of [
         fixtures.viewCart.emptyCart,
-        seeded,
+        liveSeeded,
       ].entries()) {
         const result = await rpc("tools/call", evalTokens[index], {
           name: "view_cart",
@@ -242,8 +258,8 @@ async function run() {
       });
       assert.deepEqual(
         repeated.result?.structuredContent,
-        seeded,
-        "cart read leaves snapshot unchanged",
+        liveSeeded,
+        "repeat read returns the same live view",
       );
       const [afterRead] = await db
         .select({ snapshot: carts.snapshot })

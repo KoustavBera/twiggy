@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { toggleTheme } from "../frontend/theme-toggle";
+import { rippleRadius, toggleTheme } from "../frontend/theme-toggle";
 
 test("rapid theme switches apply and persist before the next paint", (t) => {
   const dataset = { theme: "dark" };
@@ -23,4 +23,8 @@ test("rapid theme switches apply and persist before the next paint", (t) => {
     assert.equal(dataset.theme, expected);
     assert.equal(saved.get("genie-theme"), expected);
   }
+});
+
+test("ripple reaches the farthest corner from the click", () => {
+  assert.equal(rippleRadius(20, 30, 100, 90), 100);
 });
