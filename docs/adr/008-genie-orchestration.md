@@ -1,6 +1,6 @@
 # 008 · LangGraph.js and Mem0 in the Genie client
 
-**Accepted for implementation, 26 December 2026.** Follow the [four-phase migration plan](../genie-migration.md). The current ToolLoopAgent remains in place until Phase 1.
+**Accepted for implementation, 26 December 2026.** Follow the [four-phase migration plan](../genie-migration.md) and see the [roadmap](../roadmap.md) for live results.
 
 ## Why
 

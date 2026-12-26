@@ -5,7 +5,10 @@ import { readFileSync } from "node:fs";
 import { parseEnv } from "node:util";
 import { createClient } from "@supabase/supabase-js";
 import { parseGate1BackendEnv } from "../backend/config/env";
-import { evalTokenResponseSchema } from "../backend/contracts/gate1";
+import {
+  cartSnapshotSchema,
+  evalTokenResponseSchema,
+} from "../backend/contracts/gate1";
 import { searchResultsSchema } from "../backend/contracts/search";
 import { resolveGenieMcpUrl } from "../backend/genie/chat-input";
 import { connectGenieMcp, genieToolSchemas } from "../backend/genie/mcp";
@@ -48,8 +51,14 @@ function jsonPost(url: string | URL, body: object, token?: string) {
 }
 
 type History = { role: string; parts: { type: string; text: string }[] }[];
-async function chat(token: string, prompt: string, history: History = []) {
+async function chat(
+  token: string,
+  prompt: string,
+  history: History = [],
+  expectToolError = false,
+) {
   history.push({ role: "user", parts: [{ type: "text", text: prompt }] });
+  const start = performance.now();
   const response = await jsonPost(chatUrl, { messages: history }, token);
   assert.equal(response.status, 200);
   assert.match(
@@ -61,7 +70,6 @@ async function chat(token: string, prompt: string, history: History = []) {
   const decoder = new TextDecoder();
   let raw = "";
   let firstChunkMs = 0;
-  const start = performance.now();
   for (;;) {
     const chunk = await stream.read();
     if (chunk.done) break;
@@ -76,19 +84,37 @@ async function chat(token: string, prompt: string, history: History = []) {
     .filter((line) => line.startsWith("data: ") && line !== "data: [DONE]")
     .map((line) => JSON.parse(line.slice(6)));
   assert.ok(events.some((event) => event.type === "finish"));
-  assert.ok(
-    !events.some(
-      (event) => event.type === "error" || event.type === "tool-output-error",
-    ),
-  );
   const deltas = events.filter((event) => event.type === "text-delta");
-  assert.ok(deltas.length > 0);
-  console.log(
-    `${stage}: ${deltas.length} text deltas, first chunk ${firstChunkMs} ms, ${Buffer.byteLength(raw)} bytes`,
+  const calls = events.filter((event) => event.type === "tool-input-available");
+  const outputs = events.filter(
+    (event) => event.type === "tool-output-available",
   );
+  const failedTools = events.filter(
+    (event) => event.type === "tool-output-error",
+  );
+  const streamErrors = events.filter((event) => event.type === "error");
   const text = deltas.map((event) => event.delta).join("");
+  console.log(
+    `${stage}: first chunk ${firstChunkMs} ms, total ${Math.round(performance.now() - start)} ms, ${Buffer.byteLength(raw)} bytes`,
+  );
+  console.log(
+    prompt,
+    calls.map(({ toolName, input }) => ({ toolName, input })),
+    text.slice(0, 250),
+  );
+  assert.equal(streamErrors.length, 0, "Genie decision/stream error");
+  assert.equal(
+    failedTools.length,
+    expectToolError ? 1 : 0,
+    "MCP execution error",
+  );
+  if (expectToolError) {
+    assert.equal(outputs.length, 0);
+    assert.equal(failedTools[0].toolCallId, calls[0]?.toolCallId);
+  }
+  assert.ok(deltas.length > 0);
   history.push({ role: "assistant", parts: [{ type: "text", text }] });
-  return { events, text };
+  return { events, text, calls, outputs };
 }
 
 async function run() {
@@ -130,6 +156,23 @@ async function run() {
       });
       if (recommendations) {
         stage = "direct MCP recommendation filters";
+        for (const name of ["search_restaurants", "get_menu"]) {
+          const properties = listed.tools.find((tool) => tool.name === name)
+            ?.inputSchema.properties;
+          for (const field of [
+            "min_spice",
+            "dish_type",
+            "sort_by",
+            "preference",
+            "max_total",
+          ]) {
+            assert.ok(
+              properties && field in properties,
+              `${name} is missing ${field}`,
+            );
+          }
+        }
+        console.log("Search and menu advertise all required filter fields.");
         for (const max_total of [299, 400]) {
           const filters = {
             min_spice: 4,
@@ -167,21 +210,42 @@ async function run() {
           );
           console.log("Verified direct search and menu at", max_total);
         }
+        for (const max_total of [342, 343]) {
+          const menu = menuResultsSchema.parse(
+            await tools.get_menu.execute({
+              restaurant_id: "R001",
+              query: "Mysore Masala Dosa",
+              max_total,
+            }),
+          );
+          assert.ok(menu.dishes.every((dish) => dish.price <= max_total));
+          assert.equal(
+            menu.dishes.some(
+              (dish) => dish.id === "D0001" && dish.price === 343,
+            ),
+            max_total === 343,
+          );
+        }
+        console.log(
+          "Direct MCP excludes the ₹343 dosa at ₹342 and includes it at ₹343.",
+        );
       }
-      const direct = searchResultsSchema.parse(
-        await tools.search_restaurants.execute({
-          query: "Mysore Masala Dosa",
-          max_total: 343,
-        }),
-      );
-      assert.ok(
-        direct.restaurants.some((restaurant) =>
-          restaurant.dishes.some((dish) => dish.name === "Mysore Masala Dosa"),
-        ),
-      );
-      console.log(
-        "MCP exposes all three read tools and returns a real Mysore Masala Dosa match.",
-      );
+      for (const max_total of [300, 343]) {
+        const direct = searchResultsSchema.parse(
+          await tools.search_restaurants.execute({
+            query: "Mysore Masala Dosa",
+            max_total,
+          }),
+        );
+        const dishes = direct.restaurants.flatMap(({ dishes }) => dishes);
+        assert.ok(
+          dishes.some((dish) => dish.name.includes("Mysore Masala Dosa")),
+        );
+        assert.ok(dishes.every((dish) => dish.price <= max_total));
+        console.log(
+          `Direct dosa search at ₹${max_total} returned ${dishes.length} dishes, highest ₹${Math.max(...dishes.map(({ price }) => price))}.`,
+        );
+      }
     } finally {
       await mcp.close();
     }
@@ -263,61 +327,188 @@ async function run() {
       console.log("Multi-turn recommendations passed");
       return;
     }
-    stage = "grounded Groq search";
-    const search = await chat(
-      token,
-      "Search for Mysore Masala Dosa in Bengaluru for at most ₹343 per serving. Tell me a matching dish, its restaurant and price.",
-    );
-    const searchIds = new Set(
-      search.events
-        .filter(
-          (event) =>
-            event.type === "tool-input-available" &&
-            event.toolName === "search_restaurants",
-        )
-        .map((event) => event.toolCallId),
-    );
-    assert.ok(searchIds.size > 0);
-    const toolRecords = search.events
-      .filter(
-        (event) =>
-          event.type === "tool-output-available" &&
-          searchIds.has(event.toolCallId),
-      )
-      .map((event) => searchResultsSchema.parse(event.output));
-    assert.ok(toolRecords.length > 0);
-    assert.ok(
-      toolRecords.some((record) =>
-        record.restaurants.some(
-          (restaurant) =>
-            search.text.toLowerCase().includes(restaurant.name.toLowerCase()) &&
-            restaurant.dishes.some(
-              (dish) =>
-                dish.name.includes("Mysore Masala Dosa") &&
-                search.text.toLowerCase().includes("mysore masala dosa") &&
-                new RegExp(`\\b${dish.price}\\b`).test(search.text) &&
-                dish.veg_type === "veg" &&
-                !dish.allergens.includes("peanut") &&
-                dish.price <= 343,
+    let nextTurn = 0;
+    const failures: string[] = [];
+    async function phaseOneTurn(
+      label: string,
+      prompt: string,
+      verify: (turn: Awaited<ReturnType<typeof chat>>) => void,
+      expectToolError = false,
+    ) {
+      stage = label;
+      await delay(Math.max(0, nextTurn - Date.now()));
+      nextTurn = Date.now() + 42000;
+      try {
+        verify(await chat(token, prompt, [], expectToolError));
+        console.log(label, "passed");
+      } catch (error) {
+        failures.push(label);
+        console.error(
+          label,
+          "failed",
+          error instanceof Error ? error.message.slice(0, 180) : "check",
+        );
+      }
+    }
+
+    for (const { cap, prompt } of [
+      {
+        cap: 343,
+        prompt:
+          "Search for Mysore Masala Dosa in Bengaluru for at most ₹343 per serving. Tell me a matching dish, its restaurant and price.",
+      },
+      {
+        cap: 300,
+        prompt: "Find me Mysore Masala Dosa with a budget of ₹300 per serving.",
+      },
+    ]) {
+      await phaseOneTurn(
+        `grounded Groq search at ₹${cap}`,
+        prompt,
+        ({ calls, outputs, text }) => {
+          assert.equal(calls.length, 1);
+          assert.equal(calls[0].toolName, "search_restaurants");
+          const args = calls[0].input;
+          assert.equal(
+            args.max_total,
+            cap,
+            "Named search omitted the stated price cap",
+          );
+          for (const field of [
+            "min_spice",
+            "max_spice",
+            "preferred_spice",
+            "preference",
+          ]) {
+            assert.equal(
+              args[field],
+              undefined,
+              `Unexpected ${field} on the named search`,
+            );
+          }
+          assert.equal(outputs.length, 1);
+          assert.equal(outputs[0].toolCallId, calls[0].toolCallId);
+          const { restaurants } = searchResultsSchema.parse(outputs[0].output);
+          assert.ok(
+            restaurants.some(({ name, dishes }) =>
+              dishes.some(
+                (dish) =>
+                  dish.name.includes("Mysore Masala Dosa") &&
+                  text.includes(dish.name) &&
+                  text.includes(name) &&
+                  text.includes(`₹${dish.price}`) &&
+                  dish.veg_type === "veg" &&
+                  !dish.allergens.includes("peanut") &&
+                  dish.price <= cap,
+              ),
             ),
-        ),
-      ),
-    );
-    console.log(
-      "Genie's recommendation name, restaurant and price match a recorded eligible MCP result.",
+            "No grounded, eligible dosa",
+          );
+          assert.ok(
+            restaurants.every(({ dishes }) =>
+              dishes.every((dish) => dish.price <= cap),
+            ),
+          );
+          const prices = restaurants.flatMap(({ dishes }) =>
+            dishes.map(({ price }) => price),
+          );
+          console.log(
+            `MCP returned ${prices.length} dishes, highest price ₹${Math.max(...prices)}.`,
+          );
+        },
+      );
+    }
+
+    await phaseOneTurn(
+      "attribute search",
+      "Show me a spicy meal",
+      ({ calls, outputs, text }) => {
+        assert.equal(calls.length, 1);
+        assert.equal(calls[0].toolName, "search_restaurants");
+        assert.equal(calls[0].input.min_spice, 4);
+        assert.ok(!calls[0].input.query);
+        assert.equal(outputs.length, 1);
+        const { restaurants } = searchResultsSchema.parse(outputs[0].output);
+        assert.ok(
+          restaurants.every(({ dishes }) =>
+            dishes.every((dish) => dish.spice_level >= 4),
+          ),
+        );
+        assert.ok(
+          restaurants.some(({ name, dishes }) =>
+            dishes.some(
+              (dish) =>
+                text.includes(dish.name) &&
+                text.includes(name) &&
+                text.includes(`₹${dish.price}`),
+            ),
+          ),
+        );
+      },
     );
 
-    stage = "single clarification";
-    const clarification = await chat(token, "Something nice");
-    assert.equal((clarification.text.match(/\?/g) ?? []).length, 1);
-    assert.ok(
-      !clarification.events.some(
-        (event) =>
-          event.type === "tool-input-available" ||
-          event.type === "tool-output-available",
-      ),
+    await phaseOneTurn(
+      "single clarification",
+      "Something nice",
+      ({ calls, outputs, text }) => {
+        assert.equal((text.match(/\?/g) ?? []).length, 1);
+        assert.equal(calls.length, 0);
+        assert.equal(outputs.length, 0);
+      },
     );
-    console.log("Genie asked one clarifying question with zero tool calls.");
+
+    await phaseOneTurn(
+      "browse menu",
+      "Show me the menu for restaurant R001",
+      ({ calls, outputs, text }) => {
+        assert.equal(calls.length, 1);
+        assert.equal(calls[0].toolName, "get_menu");
+        assert.deepEqual(calls[0].input, { restaurant_id: "R001" });
+        assert.equal(outputs.length, 1);
+        const menu = menuResultsSchema.parse(outputs[0].output);
+        assert.equal(menu.mode, "browse");
+        assert.equal(menu.restaurant.id, "R001");
+        assert.ok(text.includes(menu.restaurant.name));
+        assert.ok(
+          menu.dishes.some(
+            (dish) =>
+              dish.eligible &&
+              text.includes(dish.name) &&
+              text.includes(`₹${dish.price}`),
+          ),
+        );
+      },
+    );
+
+    await phaseOneTurn(
+      "read cart",
+      "What's in my cart?",
+      ({ calls, outputs, text }) => {
+        assert.equal(calls.length, 1);
+        assert.equal(calls[0].toolName, "view_cart");
+        assert.equal(outputs.length, 1);
+        assert.equal(
+          cartSnapshotSchema.parse(outputs[0].output).items.length,
+          0,
+        );
+        assert.match(text, /cart is empty/i);
+      },
+    );
+
+    await phaseOneTurn(
+      "failed MCP read",
+      "Show me the menu for restaurant R999",
+      ({ calls, text }) => {
+        assert.equal(calls.length, 1);
+        assert.equal(calls[0].toolName, "get_menu");
+        assert.deepEqual(calls[0].input, { restaurant_id: "R999" });
+        assert.match(text, /couldn't complete that lookup/i);
+      },
+      true,
+    );
+
+    stage = "Phase 1 smoke summary";
+    assert.deepEqual(failures, [], "Phase 1 smoke failures");
   } finally {
     const { error } = await auth.admin.deleteUser(userId);
     assert.ok(!error, "Temporary eval user cleanup");

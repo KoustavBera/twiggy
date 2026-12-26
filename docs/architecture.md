@@ -20,11 +20,15 @@ Preserve the brief's eight tool names, typed input and output requirements, toke
 
 ## Genie chat
 
-**Planned change** — [ADR 008](adr/008-genie-orchestration.md) moves only the Genie client to LangGraph.js and optional Mem0 personalization. See the [four-phase implementation plan](genie-migration.md). The following describes the current implementation.
+[ADR 008](adr/008-genie-orchestration.md) defines the Genie migration. The [implementation plan](genie-migration.md) covers the read graph, thread continuity and optional personalization.
 
 The browser signs in through the existing password endpoint and keeps its bearer in memory for the chat session. A new user can save a city-only ordering profile before chatting. `POST /api/chat` verifies the bearer, connects to the configured Streamable HTTP MCP server with that identity, and only exposes the discovered read tools `search_restaurants`, `get_menu` and `view_cart` with validated contracts. The browser sends text history and displays the AI SDK stream with expandable tool results.
 
-Genie runs a four-step ToolLoopAgent with the server-configured Groq model and the versioned prompt in `prompts/genie-v2.ts`. The prompt requires current tool evidence for recommendations and one clarification when the user provides no actionable preference. Tool discovery and inference use the configured server endpoints. Request input cannot override the provider, identity or MCP target.
+Genie compiles a LangGraph.js graph once. The server-configured Groq model and `prompts/genie-v3.ts` produce one validated decision. A read executes one authenticated MCP call, then code presents its validated output. Clarification and acknowledgment use short replies without a commerce call. The chat route owns authentication, MCP discovery, request cancellation, connection cleanup and the AI SDK stream. Request input cannot override the provider, identity or MCP target.
+
+For searches and menus, the decision explicitly supplies a price ceiling and a literal catalogue name, using null for either when absent. The graph maps supplied values to the existing MCP fields `max_total` and `query`.
+
+Heat bounds carry a phrase from the user that requests heat. The graph checks that phrase and any soft taste description against user messages before forwarding them to MCP. An attribute-only search can leave the literal catalogue name and the additional filters null.
 
 See [ADR 007](adr/007-recommendation-filters.md) for dish filters and the open follow-up issue. The UI displays validated structured search filters alongside results and excludes free-text inputs. It sends only the last 24 messages as text. No server-side search state persists across turns.
 

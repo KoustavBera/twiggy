@@ -19,6 +19,6 @@ Keep required name words in `query`. A description alone needs no name. With bot
 
 ## Verification boundary
 
-The v2 prompt asks Genie to reconstruct constraints from text. The current agent can answer directly before calling any tool. The four-step limit bounds the loop but does not require a first lookup. A successful search ends tool selection for that turn. This does not enforce a new lookup in a later turn.
+The v2 baseline asked Genie to reconstruct constraints from text. Its four-step loop could answer before calling a tool. It ended tool selection after a successful search in that turn. [ADR 008](008-genie-orchestration.md) moves Genie to an explicit read graph. The live gate remains tracked in the [roadmap](../roadmap.md).
 
 Before Gate 2.7, require fresh evidence for each recommendation, including changes to one constraint. Preserve zero commerce calls for clarification and acknowledgment. The target for a normal refinement is one catalogue request and one answer in the same user turn. Keep this separate from persistent cart constraints and checkout consent.

@@ -32,7 +32,7 @@ Guidance for AI coding agents and contributors working in **Twiggy Genie**. Keep
   - `frontend/` holds the Genie web app (streaming responses, expandable tool trace, live cart, preview/approval UX).
   - Wire both into the single deployment without duplicating business logic.
 - **Commerce owns the facts:** API routes and MCP tools call the exact same domain services. Everything must work with the Genie LLM disabled. Persist user profiles, carts, active constraints, preview state, and orders in PostgreSQL (Supabase Auth + Postgres, Drizzle ORM). Keep conversation history separate.
-- **Genie owns the conversation:** Vercel AI SDK bounded `ToolLoopAgent` with one configurable model (initial default: `openai/gpt-oss-120b` on Groq). Genie talks to `/mcp` using the signed-in user's identity. Keep model/provider code strictly out of `backend/` commerce services and MCP tool handlers.
+- **Genie owns the conversation:** A LangGraph.js read graph uses the Vercel AI SDK with one configurable Groq model (default: `openai/gpt-oss-120b`). Genie talks to `/mcp` using the signed-in user's identity. Keep model and graph code out of commerce services and MCP tool handlers. See [the migration plan](docs/genie-migration.md) for the current phase and live checks.
 - **Python eval workspace (`uv`):** Root `pyproject.toml`, `uv.lock`, and `.python-version` (3.12) power `evals/runner.py` and `scripts/` so judges can reproduce dataset checks and evals cleanly.
 - **Dataset preservation:** Seed `data/restaurants.json` (120 rows, `R001`–`R120`) and `data/dishes.json` (3,000 rows, `D0001`–`D3000`) once. Keep raw IDs exact. Treat `data/` files as read-only source fixtures; put supplemental eval cases in `evals/datasets/`.
 

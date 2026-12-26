@@ -1,6 +1,5 @@
-import { searchResultsSchema } from "../../../backend/contracts/search";
 import { createGroq } from "@ai-sdk/groq";
-import { ToolLoopAgent, stepCountIs } from "ai";
+import { createUIMessageStream, createUIMessageStreamResponse } from "ai";
 import { verifyBearer } from "../../../backend/auth/bearer";
 import { authJson } from "../../../backend/auth/http";
 import {
@@ -8,8 +7,8 @@ import {
   resolveGenieMcpUrl,
   toGenieMessages,
 } from "../../../backend/genie/chat-input";
+import { decideGenieTurn, runGenieTurn } from "../../../backend/genie/graph";
 import { connectGenieMcp, genieToolSchemas } from "../../../backend/genie/mcp";
-import { genieInstructions } from "../../../prompts/genie-v2";
 
 export const runtime = "nodejs";
 export const maxDuration = 60;
@@ -61,39 +60,92 @@ export async function POST(request: Request) {
       schemas: genieToolSchemas,
     });
 
-    const agent = new ToolLoopAgent({
-      model: createGroq({ apiKey })(
-        process.env.MODEL_NAME?.trim() || "openai/gpt-oss-120b",
-      ),
-      instructions: genieInstructions,
-      temperature: 0,
-      tools,
-      prepareStep: ({ steps }) => {
-        const results = steps.at(-1)?.toolResults;
-        if (results?.length === 1) {
-          const result = results[0];
-          if (
-            result.toolName === "search_restaurants" &&
-            searchResultsSchema.safeParse(result.output).data?.restaurants
-              .length
-          )
-            return { activeTools: [] };
+    const model = createGroq({ apiKey })(
+      process.env.MODEL_NAME?.trim() || "openai/gpt-oss-120b",
+    );
+    const messages = toGenieMessages(input.data.messages);
+    const stream = createUIMessageStream({
+      async execute({ writer }) {
+        const toolCallId = crypto.randomUUID();
+        let startedTool = false;
+        writer.write({ type: "start" });
+        writer.write({ type: "start-step" });
+        let text: string;
+        let finishReason: "stop" | "error" = "stop";
+        try {
+          const turn = await runGenieTurn(
+            messages,
+            {
+              decide: (history, abortSignal) =>
+                decideGenieTurn(model, history, abortSignal),
+              tools: {
+                search_restaurants: async (args, abortSignal) =>
+                  tools.search_restaurants.execute(args, {
+                    abortSignal,
+                    toolCallId,
+                    messages,
+                  }),
+                get_menu: async (args, abortSignal) =>
+                  tools.get_menu.execute(args, {
+                    abortSignal,
+                    toolCallId,
+                    messages,
+                  }),
+                view_cart: async (args, abortSignal) =>
+                  tools.view_cart.execute(args, {
+                    abortSignal,
+                    toolCallId,
+                    messages,
+                  }),
+              },
+              onToolCall(toolName, input) {
+                startedTool = true;
+                writer.write({
+                  type: "tool-input-available",
+                  toolCallId,
+                  toolName,
+                  input,
+                });
+              },
+            },
+            signal,
+          );
+          if (turn.result) {
+            writer.write({
+              type: "tool-output-available",
+              toolCallId,
+              output: turn.result.output,
+            });
+          }
+          text = turn.text;
+        } catch {
+          if (request.signal.aborted) {
+            writer.write({ type: "abort" });
+            return;
+          }
+          if (!startedTool) throw new Error("Genie decision failed");
+          finishReason = "error";
+          text = "I couldn't complete that lookup. Please try again.";
+          writer.write({
+            type: "tool-output-error",
+            toolCallId,
+            errorText: text,
+          });
+        } finally {
+          await close();
         }
-        return {};
+        const id = crypto.randomUUID();
+        writer.write({ type: "text-start", id });
+        writer.write({ type: "text-delta", id, delta: text });
+        writer.write({ type: "text-end", id });
+        writer.write({ type: "finish-step" });
+        writer.write({ type: "finish", finishReason });
       },
-      stopWhen: stepCountIs(4),
-      maxOutputTokens: 1000,
-      maxRetries: 2,
-    });
-    const result = await agent.stream({
-      messages: toGenieMessages(input.data.messages),
-      abortSignal: signal,
-    });
-    return result.toUIMessageStreamResponse({
-      sendReasoning: false,
-      headers: { "Cache-Control": "no-store" },
       onError: () => "Genie could not complete this step. Please try again.",
-      onFinish: close,
+    });
+    return createUIMessageStreamResponse({
+      stream,
+      headers: { "Cache-Control": "no-store" },
     });
   } catch {
     await close();

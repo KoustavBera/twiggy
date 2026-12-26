@@ -137,7 +137,7 @@ Set `GROQ_API_KEY` in the local environment file. `MODEL_NAME` selects the Groq 
 GENIE_MCP_URL=https://twiggy-iota-nine.vercel.app/mcp PORT=3101 make dev
 ```
 
-Open the local app on port 3101 and sign in with a verified Twiggy account. Users without a profile can save a city, diet, budget and allergen exclusions in the chat screen. In a separate terminal, run `npm run check:genie` to check deployed discovery, a grounded streaming search and the standalone clarification. It uses a temporary eval identity and removes it after the run. Use `-- --discover-only` to check only the deployed MCP tools.
+Open the local app on port 3101 and sign in with a verified Twiggy account. Users without a profile can save a city, diet, budget and allergen exclusions in the chat screen. For Phase 1 verification, use the [same-build production commands](docs/genie-migration.md#live-checks). The smoke check exercises a named dish, attribute-only search, clarification, menu browse, cart read and MCP failure with a temporary eval identity. It removes that identity after the run.
 
 ### Multi-turn recommendation check before Gate 2.7
 

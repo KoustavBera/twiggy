@@ -31,6 +31,7 @@ export function connectGenieMcp(
 ) {
   return createMCPClient({
     clientName: "twiggy-genie",
+    maxRetries: 0,
     initializationOptions: { signal, timeout: 10_000 },
     transport: {
       type: "http",

@@ -1,6 +1,6 @@
 # Genie migration in four phases
 
-**Decision accepted on 26 December 2026. Implementation pending.** This is the execution plan for [Gate 2.6a](roadmap.md) before cart writes. [ADR 008](adr/008-genie-orchestration.md) records the architecture decision. The existing local changes for [recommendation filters](adr/007-recommendation-filters.md) and the failing replay are the starting point. Preserve them.
+**Decision accepted on 26 December 2026.** This is the execution plan for [Gate 2.6a](roadmap.md) before cart writes. [ADR 008](adr/008-genie-orchestration.md) records the architecture decision. The [recommendation filters](adr/007-recommendation-filters.md) and the original replay are the migration baseline. Check the [roadmap results](roadmap.md) for phase status.
 
 ## Brief for the implementing agent
 

@@ -63,7 +63,8 @@ function Conversation({ token }: { token: string }) {
             {message.parts.map((part, index) => {
               if (part.type === "text") return <p key={index}>{part.text}</p>;
               if (!isToolUIPart(part)) return null;
-              const label = getToolName(part).replaceAll("_", " ");
+              const toolName = getToolName(part);
+              const label = toolName.replaceAll("_", " ");
               const returnedError =
                 part.state === "output-available" &&
                 typeof part.output === "object" &&
@@ -84,7 +85,7 @@ function Conversation({ token }: { token: string }) {
                   {part.state === "output-available" && !failed && (
                     <pre>
                       {JSON.stringify(
-                        label === "search_restaurants"
+                        toolName === "search_restaurants"
                           ? {
                               filters: searchTrace(part.input),
                               results: part.output,

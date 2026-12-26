@@ -99,13 +99,39 @@ test("Genie grounds its reply in one read and never presents a failed read as em
   const messages = [{ role: "user" as const, content: "Find spicy food" }];
   const calls: unknown[] = [];
   const runtime = {
-    decide: async () => ({ action: "search_restaurants", input: { min_spice: 4 } }),
+    decide: async () => ({
+      action: "search_restaurants",
+      budget_cap_inr: null,
+      catalogue_query: null,
+      heat: { user_phrase: "spicy", bounds: { min_spice: 4 } },
+      input: null,
+    }),
     tools: {
       search_restaurants: async (input: unknown, actualSignal: AbortSignal) => {
         calls.push(input);
         assert.equal(actualSignal, signal);
         return {
-          restaurants: [{ id: "R123", name: "Test Kitchen", city: "Bengaluru", cuisine: "Indian", rating: 4, dishes: [{ id: "D0123", name: "Pepper Dosa", price: 150, eta_minutes: 20, spice_level: 4, veg_type: "veg", jain_friendly: false, allergens: [] }] }],
+          restaurants: [
+            {
+              id: "R123",
+              name: "Test Kitchen",
+              city: "Bengaluru",
+              cuisine: "Indian",
+              rating: 4,
+              dishes: [
+                {
+                  id: "D0123",
+                  name: "Pepper Dosa",
+                  price: 150,
+                  eta_minutes: 20,
+                  spice_level: 4,
+                  veg_type: "veg",
+                  jain_friendly: false,
+                  allergens: [],
+                },
+              ],
+            },
+          ],
         };
       },
       get_menu: async () => assert.fail("Unexpected menu read"),
@@ -116,20 +142,92 @@ test("Genie grounds its reply in one read and never presents a failed read as em
   assert.match(text, /Pepper Dosa.*Test Kitchen.*₹150/);
   assert.deepEqual(calls, [{ min_spice: 4 }]);
 
-  const clarification = await runGenieTurn(messages, {
-    ...runtime,
-    decide: async () => ({ action: "clarify", topic: "food" }),
-  }, signal);
+  const clarification = await runGenieTurn(
+    messages,
+    {
+      ...runtime,
+      decide: async () => ({ action: "clarify", topic: "food" }),
+    },
+    signal,
+  );
   assert.match(clarification.text, /\?$/);
   assert.equal(calls.length, 1);
 
   await assert.rejects(
-    runGenieTurn(messages, {
-      ...runtime,
-      tools: {
-        ...runtime.tools,
-        search_restaurants: async () => ({ isError: true, content: [] }),
+    runGenieTurn(
+      messages,
+      {
+        ...runtime,
+        tools: {
+          ...runtime.tools,
+          search_restaurants: async () => ({ isError: true, content: [] }),
+        },
       },
-    }, signal),
+      signal,
+    ),
   );
+});
+
+test("Genie requires a budget decision and forwards the cap to MCP", async () => {
+  const { runGenieTurn } = await import("../backend/genie/graph");
+  const messages = [
+    { role: "user" as const, content: "Find dosa at most ₹343 per serving" },
+  ];
+  const signal = new AbortController().signal;
+  const calls: unknown[] = [];
+  const action = {
+    action: "search_restaurants",
+    catalogue_query: "dosa",
+    heat: null,
+    input: null,
+  };
+  const tools = {
+    search_restaurants: async (input: unknown) => {
+      calls.push(input);
+      return { restaurants: [] };
+    },
+    get_menu: async () => assert.fail("Unexpected menu read"),
+    view_cart: async () => assert.fail("Unexpected cart read"),
+  };
+  await assert.rejects(
+    runGenieTurn(messages, { decide: async () => action, tools }, signal),
+  );
+  assert.deepEqual(calls, []);
+  await runGenieTurn(
+    messages,
+    { decide: async () => ({ ...action, budget_cap_inr: 343 }), tools },
+    signal,
+  );
+  assert.deepEqual(calls, [{ query: "dosa", max_total: 343 }]);
+});
+
+test("Genie omits heat and taste that appeared only in assistant history", async () => {
+  const { runGenieTurn } = await import("../backend/genie/graph");
+  const messages = [
+    { role: "assistant" as const, content: "Would you like something spicy?" },
+    { role: "user" as const, content: "Find dosa at most ₹300 per serving" },
+  ];
+  const calls: unknown[] = [];
+  await runGenieTurn(
+    messages,
+    {
+      decide: async () => ({
+        action: "search_restaurants",
+        budget_cap_inr: 300,
+        catalogue_query: "dosa",
+        heat: { user_phrase: "spicy", bounds: { min_spice: 4, max_spice: 5 } },
+        input: { preference: "spicy" },
+      }),
+      tools: {
+        search_restaurants: async (input) => {
+          calls.push(input);
+          return { restaurants: [] };
+        },
+        get_menu: async () => assert.fail("Unexpected menu read"),
+        view_cart: async () => assert.fail("Unexpected cart read"),
+      },
+    },
+    new AbortController().signal,
+  );
+  assert.deepEqual(calls, [{ query: "dosa", max_total: 300 }]);
 });
