@@ -3,6 +3,7 @@
 Modes:
   - dry-run: Offline dataset & intent coverage summary (no server or API keys required).
   - direct:  Direct MCP contract evaluation against MCP_BASE_URL (no LLM required).
+  - retrieval: Paired SQL and hybrid checkout/retrieval over local MCP without a model.
   - e2e:     End-to-end Genie + live MCP evaluation across supplied & supplemental intents.
 
 Required M6 reporting metrics:
@@ -24,7 +25,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from direct_mcp import run_direct
+from direct_mcp import DirectCheckError, run_direct
+from retrieval_eval import run_comparison
 
 ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_INTENTS_PATH = ROOT / "data" / "intents.json"
@@ -101,7 +103,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Twiggy Genie evaluation harness")
     parser.add_argument(
         "--mode",
-        choices=("dry-run", "direct", "e2e"),
+        choices=("dry-run", "direct", "retrieval", "e2e"),
         default="dry-run",
         help="Evaluation mode to execute (default: dry-run)",
     )
@@ -123,6 +125,9 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         default=None,
         help="Directory to write timestamped JSON report (e.g. evals/results)",
     )
+    for target in ("sql", "hybrid", "fallback"):
+        parser.add_argument(f"--{target}-url")
+        parser.add_argument(f"--{target}-audit", type=Path)
     return parser.parse_args(argv)
 
 
@@ -143,7 +148,25 @@ def main(argv: list[str] | None = None) -> int:
             print(f"  Report saved:   {path}")
         return 0 if report["passed"] else 1
 
-    print("End-to-end Genie evaluation is pending Gate 2.", file=sys.stderr)
+    if args.mode == "retrieval":
+        targets = ("sql", "hybrid", "fallback")
+        urls = {target: getattr(args, f"{target}_url") for target in targets}
+        audits = {target: getattr(args, f"{target}_audit") for target in targets}
+        if not all(urls.values()) or not all(audits.values()):
+            print("Start the guarded local servers with scripts/check-retrieval.ts.", file=sys.stderr)
+            return 2
+        try:
+            reports = run_comparison(urls, audits)
+        except (DirectCheckError, OSError, ValueError) as error:
+            message = str(error) if isinstance(error, DirectCheckError) else type(error).__name__
+            print(f"Retrieval comparison aborted: {message}", file=sys.stderr)
+            return 1
+        for report in reports.values():
+            path = write_report(report, args.output_dir or DEFAULT_RESULTS_DIR)
+            print(f"  Report saved:   {path}")
+        return 0 if reports["comparison"]["passed"] else 1
+
+    print("Live end-to-end Genie evaluation is pending the model-backed release run.", file=sys.stderr)
     return 2
 
 

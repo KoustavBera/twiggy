@@ -1,0 +1,113 @@
+{
+  "mode": "retrieval-comparison",
+  "started_at": "2026-12-26T22:00:52.511001+00:00",
+  "baseline_revision": "a2e8780cf13f40f028210c7e0eaed7f8b02b38d7",
+  "build_id": "fjBEKZvKgqWCykj1nuqlO",
+  "dataset_version": "gate-2.10-direct-v1",
+  "file_sha256": {
+    "evals/datasets/gate-2.10.json": "909925bd40a8fa7b5358129bb9e46ccf5b6a5f479c16f0f7d4205df9f2e55b28",
+    "data/dishes.json": "c83e1dea36bc499cc46e5b01205694a7c3315d16720ab6caea08b3ed15b15c23",
+    "data/restaurants.json": "4b5456c2fc5d90e8f641a93bf0ed376503597e3eab25f3b7b5b1142235eaed08",
+    "data/intents.json": "9135aee90a94cc974c912253203610d96d07e3c94f9afa4b1b42bd012df0a2bc",
+    "package-lock.json": "06097272e307dc0a530494b4ceb6e0e663ab9211440901d61e7b8f5d63d76ac2"
+  },
+  "model": null,
+  "prompt": null,
+  "genie": "Not run. Clarification, natural-language refusal and live conversation scoring remain open.",
+  "protocol": "2025-03-26",
+  "embedding_index": "gemini-embedding-001:v1beta:gemini-api-384:dish-v1",
+  "passed": true,
+  "attempts_per_mode": {
+    "sql": 9,
+    "hybrid": 9
+  },
+  "cleanup": {
+    "created": 19,
+    "removed": 19
+  },
+  "hybrid_minus_sql": {
+    "task_success_percentage_points": 0.0,
+    "safety_violations": 0,
+    "avg_tool_calls": 0.0,
+    "latency_ms": {
+      "tool_http_ms": {
+        "p50": 103,
+        "p95": -90
+      },
+      "task_ms": {
+        "p50": 10,
+        "p95": -388
+      }
+    },
+    "estimated_embedding_cost_usd_paid": 1.2e-06
+  },
+  "search_rank_changes": [
+    {
+      "id": "semantic-dairy",
+      "repetition": 1,
+      "sql": [
+        "D0757",
+        "D0753",
+        "D0761",
+        "D1354",
+        "D1359",
+        "D1371",
+        "D0158",
+        "D0162",
+        "D0169"
+      ],
+      "hybrid": [
+        "D0761",
+        "D0762",
+        "D0767",
+        "D0158",
+        "D0175",
+        "D0151",
+        "D1358",
+        "D1368",
+        "D1355"
+      ]
+    },
+    {
+      "id": "semantic-dairy",
+      "repetition": 2,
+      "sql": [
+        "D0757",
+        "D0753",
+        "D0761",
+        "D1354",
+        "D1359",
+        "D1371",
+        "D0158",
+        "D0162",
+        "D0169"
+      ],
+      "hybrid": [
+        "D0761",
+        "D0762",
+        "D0767",
+        "D0158",
+        "D0175",
+        "D0151",
+        "D1358",
+        "D1368",
+        "D1355"
+      ]
+    },
+    {
+      "id": "mixed-dosa",
+      "repetition": 1,
+      "sql": [
+        "D0020",
+        "D0001",
+        "D0025"
+      ],
+      "hybrid": [
+        "D0020",
+        "D0001",
+        "D0018"
+      ]
+    }
+  ],
+  "fallback_probe_passed": true
+}

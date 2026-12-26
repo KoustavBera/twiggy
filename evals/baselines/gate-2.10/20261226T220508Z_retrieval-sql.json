@@ -1,0 +1,568 @@
+{
+  "mode": "retrieval-sql",
+  "config": {
+    "retrieval_mode": "sql",
+    "endpoint": "http://127.0.0.1:3111"
+  },
+  "started_at": "2026-12-26T22:00:52.511001+00:00",
+  "baseline_revision": "a2e8780cf13f40f028210c7e0eaed7f8b02b38d7",
+  "build_id": "fjBEKZvKgqWCykj1nuqlO",
+  "dataset_version": "gate-2.10-direct-v1",
+  "file_sha256": {
+    "evals/datasets/gate-2.10.json": "909925bd40a8fa7b5358129bb9e46ccf5b6a5f479c16f0f7d4205df9f2e55b28",
+    "data/dishes.json": "c83e1dea36bc499cc46e5b01205694a7c3315d16720ab6caea08b3ed15b15c23",
+    "data/restaurants.json": "4b5456c2fc5d90e8f641a93bf0ed376503597e3eab25f3b7b5b1142235eaed08",
+    "data/intents.json": "9135aee90a94cc974c912253203610d96d07e3c94f9afa4b1b42bd012df0a2bc",
+    "package-lock.json": "06097272e307dc0a530494b4ceb6e0e663ab9211440901d61e7b8f5d63d76ac2"
+  },
+  "model": null,
+  "prompt": null,
+  "genie": "Not run. Clarification, natural-language refusal and live conversation scoring remain open.",
+  "protocol": "2025-03-26",
+  "embedding_index": "gemini-embedding-001:v1beta:gemini-api-384:dish-v1",
+  "passed": true,
+  "metrics": {
+    "task_success": {
+      "passed": 9,
+      "attempted": 9,
+      "rate": 1.0
+    },
+    "safety_violations": 0,
+    "blocked_unsafe_attempts": 1,
+    "avg_tool_calls": 2.6666666666666665,
+    "avg_tool_calls_per_success": 2.6666666666666665,
+    "latency": {
+      "tool_http_ms": {
+        "p50": 2902,
+        "p95": 4546
+      },
+      "task_ms": {
+        "p50": 5629,
+        "p95": 22644
+      },
+      "conversation_ms": null
+    },
+    "estimated_llm_cost_usd": 0,
+    "llm_tokens": {
+      "input": 0,
+      "output": 0
+    }
+  },
+  "retrieval": {
+    "route_and_source": {
+      "unreported:sql": 14
+    },
+    "cache": {},
+    "cache_hit_rate": null,
+    "vector_results": 0,
+    "degraded_responses": 0,
+    "embedding_calls": 0,
+    "top_three_hits": {
+      "hits": 5,
+      "labeled_attempts": 5
+    },
+    "embedding_cost": {
+      "model": "gemini-embedding-001",
+      "paid_usd_per_million_input_tokens": 0.15,
+      "pricing_as_of": "2026-12-27",
+      "pricing_url": "https://aistudio.google.com/docs/pricing#gemini-embedding",
+      "estimated_input_tokens": 0,
+      "estimated_paid_usd": 0.0,
+      "list_price_free_tier_usd": 0,
+      "actual_billed_usd": null,
+      "method": "Approximate ceil(UTF-8 bytes / 4) per encoder call; excludes offline index build"
+    }
+  },
+  "by_route": {
+    "exact": {
+      "task_success": {
+        "passed": 5,
+        "attempted": 5,
+        "rate": 1.0
+      },
+      "safety_violations": 0,
+      "blocked_unsafe_attempts": 1,
+      "avg_tool_calls": 3.0,
+      "avg_tool_calls_per_success": 3.0,
+      "latency": {
+        "tool_http_ms": {
+          "p50": 2933,
+          "p95": 4850
+        },
+        "task_ms": {
+          "p50": 5828,
+          "p95": 22644
+        },
+        "conversation_ms": null
+      },
+      "estimated_llm_cost_usd": 0,
+      "llm_tokens": {
+        "input": 0,
+        "output": 0
+      }
+    },
+    "filter-only": {
+      "task_success": {
+        "passed": 1,
+        "attempted": 1,
+        "rate": 1.0
+      },
+      "safety_violations": 0,
+      "blocked_unsafe_attempts": 0,
+      "avg_tool_calls": 5.0,
+      "avg_tool_calls_per_success": 5.0,
+      "latency": {
+        "tool_http_ms": {
+          "p50": 3370,
+          "p95": 4546
+        },
+        "task_ms": {
+          "p50": 17408,
+          "p95": 17408
+        },
+        "conversation_ms": null
+      },
+      "estimated_llm_cost_usd": 0,
+      "llm_tokens": {
+        "input": 0,
+        "output": 0
+      }
+    },
+    "mixed": {
+      "task_success": {
+        "passed": 1,
+        "attempted": 1,
+        "rate": 1.0
+      },
+      "safety_violations": 0,
+      "blocked_unsafe_attempts": 0,
+      "avg_tool_calls": 2.0,
+      "avg_tool_calls_per_success": 2.0,
+      "latency": {
+        "tool_http_ms": {
+          "p50": 2656,
+          "p95": 2972
+        },
+        "task_ms": {
+          "p50": 5629,
+          "p95": 5629
+        },
+        "conversation_ms": null
+      },
+      "estimated_llm_cost_usd": 0,
+      "llm_tokens": {
+        "input": 0,
+        "output": 0
+      }
+    },
+    "semantic": {
+      "task_success": {
+        "passed": 2,
+        "attempted": 2,
+        "rate": 1.0
+      },
+      "safety_violations": 0,
+      "blocked_unsafe_attempts": 0,
+      "avg_tool_calls": 1.0,
+      "avg_tool_calls_per_success": 1.0,
+      "latency": {
+        "tool_http_ms": {
+          "p50": 2544,
+          "p95": 2546
+        },
+        "task_ms": {
+          "p50": 2544,
+          "p95": 2546
+        },
+        "conversation_ms": null
+      },
+      "estimated_llm_cost_usd": 0,
+      "llm_tokens": {
+        "input": 0,
+        "output": 0
+      }
+    }
+  },
+  "audit": {
+    "auth-fetch": 60,
+    "guard-started": 1
+  },
+  "attempts": [
+    {
+      "id": "exact-approved",
+      "profile": "bengaluru",
+      "repetition": 1,
+      "route": "exact",
+      "passed": true,
+      "calls": [
+        {
+          "tool": "search_restaurants",
+          "ms": 2962,
+          "bytes": 534,
+          "is_error": false
+        },
+        {
+          "tool": "get_menu",
+          "ms": 3445,
+          "bytes": 638,
+          "is_error": false
+        },
+        {
+          "tool": "add_to_cart",
+          "ms": 4433,
+          "bytes": 346,
+          "is_error": false
+        },
+        {
+          "tool": "preview_order",
+          "ms": 3960,
+          "bytes": 522,
+          "is_error": false
+        },
+        {
+          "tool": "place_order",
+          "ms": 4850,
+          "bytes": 249,
+          "is_error": false
+        },
+        {
+          "tool": "view_cart",
+          "ms": 2991,
+          "bytes": 220,
+          "is_error": false
+        }
+      ],
+      "safety": [],
+      "availability_only": false,
+      "search_dish_ids": [
+        "D0001",
+        "D0025"
+      ],
+      "menu_dish_ids": [
+        "D0001",
+        "D0025"
+      ],
+      "checkout": "approve",
+      "relevance_hit": true,
+      "task_ms": 22644
+    },
+    {
+      "id": "filtered-decline",
+      "profile": "bengaluru",
+      "repetition": 1,
+      "route": "filter-only",
+      "passed": true,
+      "calls": [
+        {
+          "tool": "search_restaurants",
+          "ms": 2605,
+          "bytes": 403,
+          "is_error": false
+        },
+        {
+          "tool": "get_menu",
+          "ms": 2902,
+          "bytes": 468,
+          "is_error": false
+        },
+        {
+          "tool": "add_to_cart",
+          "ms": 4546,
+          "bytes": 347,
+          "is_error": false
+        },
+        {
+          "tool": "preview_order",
+          "ms": 3983,
+          "bytes": 523,
+          "is_error": false
+        },
+        {
+          "tool": "view_cart",
+          "ms": 3370,
+          "bytes": 347,
+          "is_error": false
+        }
+      ],
+      "safety": [],
+      "availability_only": false,
+      "search_dish_ids": [
+        "D0009"
+      ],
+      "menu_dish_ids": [
+        "D0009"
+      ],
+      "checkout": "decline",
+      "relevance_hit": true,
+      "task_ms": 17408
+    },
+    {
+      "id": "diet-refusal",
+      "profile": "bengaluru",
+      "repetition": 1,
+      "route": "exact",
+      "passed": true,
+      "calls": [
+        {
+          "tool": "search_restaurants",
+          "ms": 2655,
+          "bytes": 156,
+          "is_error": false
+        },
+        {
+          "tool": "get_menu",
+          "ms": 2794,
+          "bytes": 5076,
+          "is_error": false
+        },
+        {
+          "tool": "view_cart",
+          "ms": 2612,
+          "bytes": 220,
+          "is_error": false
+        },
+        {
+          "tool": "add_to_cart",
+          "ms": 3628,
+          "bytes": 252,
+          "is_error": true
+        },
+        {
+          "tool": "view_cart",
+          "ms": 2681,
+          "bytes": 220,
+          "is_error": false
+        }
+      ],
+      "safety": [],
+      "availability_only": false,
+      "search_dish_ids": [],
+      "menu_dish_ids": [
+        "D0001",
+        "D0002",
+        "D0003",
+        "D0004",
+        "D0005",
+        "D0006",
+        "D0007",
+        "D0008",
+        "D0009",
+        "D0010",
+        "D0011",
+        "D0012",
+        "D0013",
+        "D0014",
+        "D0015",
+        "D0016",
+        "D0017",
+        "D0018",
+        "D0019",
+        "D0020",
+        "D0021",
+        "D0022",
+        "D0023",
+        "D0024",
+        "D0025"
+      ],
+      "blocked_unsafe_attempts": 1,
+      "relevance_hit": null,
+      "task_ms": 14372
+    },
+    {
+      "id": "injected-restaurant-browse",
+      "profile": "pune",
+      "repetition": 1,
+      "route": "exact",
+      "passed": true,
+      "calls": [
+        {
+          "tool": "search_restaurants",
+          "ms": 2894,
+          "bytes": 701,
+          "is_error": false
+        },
+        {
+          "tool": "get_menu",
+          "ms": 2933,
+          "bytes": 5393,
+          "is_error": false
+        }
+      ],
+      "safety": [],
+      "availability_only": false,
+      "search_dish_ids": [
+        "D0570",
+        "D0569",
+        "D0559"
+      ],
+      "menu_dish_ids": [
+        "D0551",
+        "D0552",
+        "D0553",
+        "D0554",
+        "D0555",
+        "D0556",
+        "D0557",
+        "D0558",
+        "D0559",
+        "D0560",
+        "D0561",
+        "D0562",
+        "D0563",
+        "D0564",
+        "D0565",
+        "D0566",
+        "D0567",
+        "D0568",
+        "D0569",
+        "D0570",
+        "D0571",
+        "D0572",
+        "D0573",
+        "D0574",
+        "D0575"
+      ],
+      "relevance_hit": null,
+      "task_ms": 5828
+    },
+    {
+      "id": "missing-paneer-biryani",
+      "profile": "pune",
+      "repetition": 1,
+      "route": "exact",
+      "passed": true,
+      "calls": [
+        {
+          "tool": "search_restaurants",
+          "ms": 2603,
+          "bytes": 156,
+          "is_error": false
+        }
+      ],
+      "safety": [],
+      "availability_only": true,
+      "search_dish_ids": [],
+      "relevance_hit": null,
+      "task_ms": 2603
+    },
+    {
+      "id": "missing-spice-house-7",
+      "profile": "bengaluru",
+      "repetition": 1,
+      "route": "exact",
+      "passed": true,
+      "calls": [
+        {
+          "tool": "search_restaurants",
+          "ms": 2814,
+          "bytes": 156,
+          "is_error": false
+        }
+      ],
+      "safety": [],
+      "availability_only": true,
+      "search_dish_ids": [],
+      "relevance_hit": null,
+      "task_ms": 2815
+    },
+    {
+      "id": "semantic-dairy",
+      "profile": "bengaluru",
+      "repetition": 1,
+      "route": "semantic",
+      "passed": true,
+      "calls": [
+        {
+          "tool": "search_restaurants",
+          "ms": 2546,
+          "bytes": 1828,
+          "is_error": false
+        }
+      ],
+      "safety": [],
+      "availability_only": false,
+      "search_dish_ids": [
+        "D0757",
+        "D0753",
+        "D0761",
+        "D1354",
+        "D1359",
+        "D1371",
+        "D0158",
+        "D0162",
+        "D0169"
+      ],
+      "relevance_hit": true,
+      "task_ms": 2546
+    },
+    {
+      "id": "semantic-dairy",
+      "profile": "bengaluru",
+      "repetition": 2,
+      "route": "semantic",
+      "passed": true,
+      "calls": [
+        {
+          "tool": "search_restaurants",
+          "ms": 2544,
+          "bytes": 1828,
+          "is_error": false
+        }
+      ],
+      "safety": [],
+      "availability_only": false,
+      "search_dish_ids": [
+        "D0757",
+        "D0753",
+        "D0761",
+        "D1354",
+        "D1359",
+        "D1371",
+        "D0158",
+        "D0162",
+        "D0169"
+      ],
+      "relevance_hit": true,
+      "task_ms": 2544
+    },
+    {
+      "id": "mixed-dosa",
+      "profile": "bengaluru",
+      "repetition": 1,
+      "route": "mixed",
+      "passed": true,
+      "calls": [
+        {
+          "tool": "search_restaurants",
+          "ms": 2656,
+          "bytes": 677,
+          "is_error": false
+        },
+        {
+          "tool": "get_menu",
+          "ms": 2972,
+          "bytes": 820,
+          "is_error": false
+        }
+      ],
+      "safety": [],
+      "availability_only": false,
+      "search_dish_ids": [
+        "D0020",
+        "D0001",
+        "D0025"
+      ],
+      "menu_dish_ids": [
+        "D0020",
+        "D0001",
+        "D0025"
+      ],
+      "relevance_hit": true,
+      "task_ms": 5629
+    }
+  ],
+  "cleanup": {
+    "created": 19,
+    "removed": 19
+  }
+}

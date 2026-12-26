@@ -92,7 +92,8 @@ Completed work and planned checks. See the [roadmap](roadmap.md) for acceptance 
 - [x] **2.8b** Rendered the panel's preview component from a direct MCP result and verified the required display fields and confirmation ID redaction. No browser replay or Groq calls. Cleaned up temporary users and catalogue fixtures.
 - [x] **2.9** Direct MCP verified one stored order from an explicit ₹2,000 approval despite concurrent retries, and zero orders from preview alone or a ₹2,001 attempt. Verified confirmation rejection, live revalidation, cart clearing on success, and unchanged state on high-value rejection. The panel's Decline action sends no placement call. No browser replay or Groq calls.
   - Reproduce against the local server with the Gate 2.9 migration and the default preview TTL using `node --import tsx scripts/preview-mcp-smoke.ts http://127.0.0.1:3102 --place`. The suite uses and removes temporary users and isolated catalogue fixtures.
-- [ ] **2.10** Save comparable SQL and hybrid reports with the five M6 metrics and separate evidence of vector use and fallback.
+- [x] **2.10 · Direct MCP baseline** Saved [paired SQL and hybrid reports](../evals/baselines/gate-2.10/20261226T220508Z_retrieval-comparison.json). Both passed 9/9 attempts with zero safety violations. Verified live vectors, cache hits, exact/filter-only embedding bypass, and a separately forced SQL fallback. Verified scripted approval, declined preview with an unchanged cart, and a real diet refusal. Removed 19/19 temporary accounts. Zero Groq calls.
+- [ ] **2.10 · Live Genie evidence** Still needed for clarification, natural-language refusal and approval, full conversation timing, and model usage/cost.
 
 ## Gate 4 · Retrieval optimization
 
