@@ -74,7 +74,9 @@ Completed work and planned checks. See the [roadmap](roadmap.md) for acceptance 
 - [x] **2.4f** Wired the bounded, versioned query vector cache into semantic and mixed searches. Added MCP cache metrics and regression tests for normalization, model version changes, expiry, eviction and failed calls.
 - [x] **2.4f** Verified one cold Gemini request and zero warm requests through local production MCP. The second user shared the vector and received fresh dairy exclusions. All ten SQL baseline calls matched the pinned IDs and tool schema. The public endpoint returned no hybrid or cache metadata.
 - [x] **2.4g** Ran `npm run check:search-fallback`. Gemini timeout and missing vectors returned three degraded SQL responses matching the eligible exact reference. The nonempty cart and its stored revision matched before and after, and the temporary user was removed.
-- [ ] **2.5–2.5b** Verify full and targeted menus, personalized flags, injection resistance and rejected unsafe adds.
+- [x] **2.5–2.5a** Verified full and targeted menus, personalized flags for two profiles, closure, invalid and missing IDs, zero matches and the R023 injection case with `npm run check:menu`.
+- [x] **2.5b** Verified scoped targeted menus return only eligible dishes in SQL and hybrid mode.
+- [ ] **2.5b** Once 2.7 adds `add_to_cart`, submit an excluded browse-menu dish directly and verify rejection with no cart change.
 - [ ] **2.6** Verify deployed discovery directly before checking streaming Genie results and clarification.
 - [ ] **2.7–2.9** Verify cart persistence, preview expiry and standard checkout in both clients. Decline creates no order. Block high-value placement.
 - [ ] **2.10** Save comparable SQL and hybrid reports with the five M6 metrics and separate evidence of vector use and fallback.

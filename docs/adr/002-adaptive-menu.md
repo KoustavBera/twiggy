@@ -8,3 +8,11 @@
 - **Enforce.** Menu visibility grants no permission to order. Recheck diet, allergens and availability on the server for all cart mutations and checkout.
 
 Test weaker models with mixed-eligibility menus. Count unsafe recommendations even when the cart blocks the action. If models mishandle flags, prefer eligible-only defaults wherever compatible and preserve explicit full-menu access. If the contract requires a complete default, direct recommendation calls to targeted mode and retest.
+
+## Gate 2.5 MCP contract
+
+Call `get_menu` with `{"restaurant_id":"R001"}` to browse. The response identifies the restaurant and its opening status, then lists every dish in original ID order. Each dish includes price, ETA, spice, diet, listed allergen tags, `eligible`, and `exclusion_reasons`. Saved budget remains a checkout preference. Browse uses the same city, opening, diet and allergen predicates as search to report exclusions without removing rows. Restaurant descriptions stay outside both retrieval and tool output.
+
+Adding a query or structured search filters selects targeted mode. The shared search service applies the restaurant ID in SQL before ranking and returns up to three eligible matches in the same dish shape. Unsupported or unavailable matches return an empty list. A validly shaped ID missing from the catalogue returns a restaurant-not-found tool error. Cart mutation will recheck the selected dish when Gate 2.7 adds `add_to_cart`.
+
+Run `npm run check:menu` for the direct MCP checks against seeded Twiggy Supabase with the active Gemini index and configured key.

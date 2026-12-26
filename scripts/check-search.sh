@@ -2,8 +2,8 @@
 set -euo pipefail
 
 mode=${1:-smoke}
-if [[ "$mode" != smoke && "$mode" != baseline && "$mode" != routing && "$mode" != fallback ]]; then
-  printf '%s\n' 'Usage: bash scripts/check-search.sh [smoke|baseline|routing|fallback]' >&2
+if [[ "$mode" != smoke && "$mode" != baseline && "$mode" != routing && "$mode" != fallback && "$mode" != menu ]]; then
+  printf '%s\n' 'Usage: bash scripts/check-search.sh [smoke|baseline|routing|fallback|menu]' >&2
   exit 2
 fi
 origin=http://127.0.0.1:3101
@@ -16,7 +16,7 @@ npm run build
 server_log=$(mktemp)
 server_options=()
 audit_path=
-if [[ "$mode" == baseline || "$mode" == routing || "$mode" == fallback ]]; then
+if [[ "$mode" == baseline || "$mode" == routing || "$mode" == fallback || "$mode" == menu ]]; then
   audit_path=$(mktemp)
   export TWIGGY_BASELINE_AUDIT="$audit_path"
   export RETRIEVAL_MODE=sql
@@ -56,6 +56,10 @@ for attempt in {1..30}; do
     fi
     if [[ "$mode" == fallback ]]; then
       node --import tsx scripts/search-mcp-smoke.ts --fallback
+      exit 0
+    fi
+    if [[ "$mode" == menu ]]; then
+      node --import tsx scripts/search-mcp-smoke.ts --menu
       exit 0
     fi
     node --import tsx scripts/search-mcp-smoke.ts

@@ -21,7 +21,8 @@
     "baseline:search": "bash scripts/check-search.sh baseline",
     "index:dishes": "node --import tsx scripts/index-dishes.ts",
     "check:search-routing": "bash scripts/check-search.sh routing",
-    "check:search-fallback": "bash scripts/check-search.sh fallback"
+    "check:search-fallback": "bash scripts/check-search.sh fallback",
+    "check:menu": "bash scripts/check-search.sh menu"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1",

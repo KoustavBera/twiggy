@@ -37,7 +37,11 @@ const candidateSchema = dishMatchSchema.omit({ id: true, name: true }).extend({
   city: z.string(),
 });
 
-export async function searchRestaurants(userId: string, input: unknown) {
+export async function searchRestaurants(
+  userId: string,
+  input: unknown,
+  scope?: { restaurantId: string; connection: ReturnType<typeof openDatabase> },
+) {
   const mode = process.env.RETRIEVAL_MODE ?? "sql";
   if (mode !== "sql" && mode !== "hybrid") {
     throw new Error("Unsupported restaurant retrieval mode");
@@ -46,19 +50,21 @@ export async function searchRestaurants(userId: string, input: unknown) {
     searchArgumentsSchema.parse(input);
   const routing =
     mode === "hybrid" ? routeSearchQuery(options.query) : undefined;
-  const profile = await readOrderingProfile(userId);
-  if (!profile)
-    throw new OrderingConstraintError(
-      "Save an ordering profile before searching",
-    );
-  const constraints = resolveOrderingConstraints(profile, {
-    diet,
-    exclude_allergens,
-    max_total,
-    max_eta_minutes,
-  });
-  const { db, close } = openDatabase(process.env.DATABASE_URL);
+  const connection =
+    scope?.connection ?? openDatabase(process.env.DATABASE_URL);
+  const { db, close } = connection;
   try {
+    const profile = await readOrderingProfile(userId, connection);
+    if (!profile)
+      throw new OrderingConstraintError(
+        "Save an ordering profile before searching",
+      );
+    const constraints = resolveOrderingConstraints(profile, {
+      diet,
+      exclude_allergens,
+      max_total,
+      max_eta_minutes,
+    });
     const eligibleRows = db
       .select({
         dish_id: dishes.id,
@@ -80,6 +86,7 @@ export async function searchRestaurants(userId: string, input: unknown) {
       .where(
         and(
           eligibleDishConditions(constraints),
+          scope ? eq(restaurants.id, scope.restaurantId) : undefined,
           options.cuisine === undefined
             ? undefined
             : eq(
@@ -164,6 +171,6 @@ export async function searchRestaurants(userId: string, input: unknown) {
       : { route, source: "sql", degraded: true, cache, embedding_calls };
     return { results: searchResultsSchema.parse(results), retrieval };
   } finally {
-    await close();
+    if (!scope) await close();
   }
 }

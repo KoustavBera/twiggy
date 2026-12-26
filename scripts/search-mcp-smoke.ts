@@ -9,6 +9,7 @@ import {
   evalTokenResponseSchema,
   emptyCart,
 } from "../backend/contracts/gate1";
+import { menuResultsSchema } from "../backend/contracts/menu";
 import { searchResultsSchema } from "../backend/contracts/search";
 import { captureSqlBaseline } from "./search-baseline";
 import { loadCatalogue } from "../backend/db/catalogue";
@@ -80,7 +81,7 @@ async function run() {
     return payload;
   }
 
-  async function discover(token: string) {
+  async function discover(token: string, toolName = "search_restaurants") {
     const handshake = await rpc(token, "initialize", {
       protocolVersion: "2025-03-26",
       capabilities: {},
@@ -99,7 +100,7 @@ async function run() {
     );
     const discovery = await rpc(token, "tools/list");
     const tool = discovery.result?.tools.find(
-      (entry: { name: string }) => entry.name === "search_restaurants",
+      (entry: { name: string }) => entry.name === toolName,
     );
     assert.ok(tool?.inputSchema && tool?.outputSchema);
 
@@ -130,6 +131,201 @@ async function run() {
           assert.ok(response.result && !response.error);
           return response.result;
         },
+      );
+      return;
+    }
+
+    if (process.argv.includes("--menu")) {
+      check = "menu authentication and discovery";
+      const auditPath = process.env.TWIGGY_BASELINE_AUDIT;
+      assert.ok(auditPath);
+      const events = () => readFileSync(auditPath, "utf8").trim().split("\n");
+      const callRequest = {
+        name: "get_menu",
+        arguments: { restaurant_id: "R001" },
+      };
+      assert.equal(
+        (
+          await post("/mcp", {
+            jsonrpc: "2.0",
+            id: 42,
+            method: "tools/call",
+            params: callRequest,
+          })
+        ).status,
+        401,
+      );
+      const veg = await provision(smokeProfile("Bengaluru"));
+      const jain = await provision({
+        ...smokeProfile("Bengaluru"),
+        diet: "jain",
+        allergens: ["gluten"],
+      });
+      await discover(veg, "get_menu");
+
+      const callMenu = (token: string, args: object) =>
+        rpc(token, "tools/call", { name: "get_menu", arguments: args });
+      const menu = async (token: string, args: object) => {
+        let response = await callMenu(token, args);
+        if (
+          response.result?.isError &&
+          response.result.content?.[0]?.text === "Menu unavailable. Try again."
+        ) {
+          console.log(`${check}: temporarily unavailable, retrying once`);
+          response = await callMenu(token, args);
+        }
+        assert.ok(
+          response.result && !response.result.isError && !response.error,
+        );
+        return {
+          data: menuResultsSchema.parse(response.result.structuredContent),
+          retrieval: response.result._meta?.["twiggy/retrieval"],
+        };
+      };
+      check = "full R001 menu for two profiles";
+      const originals = source.dishes.filter(
+        (dish) => dish.restaurant_id === "R001",
+      );
+      assert.equal(originals.length, 25);
+      for (const { token, jainOnly, allergen } of [
+        { token: veg, jainOnly: false, allergen: "peanut" as const },
+        { token: jain, jainOnly: true, allergen: "gluten" as const },
+      ]) {
+        const { data, retrieval } = await menu(token, {
+          restaurant_id: "R001",
+        });
+        assert.equal(data.mode, "browse");
+        assert.equal(data.restaurant.id, "R001");
+        assert.deepEqual(
+          data.dishes.map((dish) => dish.id),
+          originals.map((dish) => dish.id),
+        );
+        for (const [i, dish] of data.dishes.entries()) {
+          const original = originals[i];
+          const exclusions = [];
+          if (
+            original.veg_type !== "veg" ||
+            (jainOnly && !original.jain_friendly)
+          )
+            exclusions.push("diet_incompatible");
+          if (original.allergens.includes(allergen))
+            exclusions.push("allergen_excluded");
+          assert.equal(dish.eligible, exclusions.length === 0);
+          assert.deepEqual(dish.exclusion_reasons, exclusions);
+          assert.deepEqual(dish.allergens, original.allergens);
+          assert.equal(dish.price, original.price);
+          assert.equal(dish.jain_friendly, original.jain_friendly);
+          assert.equal(dish.veg_type, original.veg_type);
+        }
+        assert.equal(retrieval, undefined);
+      }
+      assert.ok(!events().includes("embedding-fetch"));
+
+      check = "invalid, unknown and closed restaurant";
+      for (const args of [
+        { restaurant_id: "R999" },
+        { restaurant_id: "R001", max_total: -1 },
+      ]) {
+        const error = await callMenu(veg, args);
+        assert.ok(error.error || error.result?.isError);
+        if (args.restaurant_id === "R999")
+          assert.match(error.result.content[0].text, /restaurant not found/i);
+      }
+      const closed = source.restaurants.find(
+        (row) => !row.is_open && row.city === "Bengaluru",
+      );
+      assert.ok(closed);
+      const { data: closedMenu } = await menu(veg, {
+        restaurant_id: closed.id,
+      });
+      assert.equal(closedMenu.restaurant.is_open, false);
+      assert.ok(
+        closedMenu.dishes.length &&
+          closedMenu.dishes.every(
+            (dish) =>
+              !dish.eligible &&
+              dish.exclusion_reasons.includes("restaurant_closed"),
+          ),
+      );
+      const { data: closedMatches } = await menu(veg, {
+        restaurant_id: closed.id,
+        max_total: 500,
+      });
+      assert.deepEqual(closedMatches.dishes, []);
+
+      check = "targeted eligibility and zero matches";
+      const { data: exact, retrieval: exactSource } = await menu(jain, {
+        restaurant_id: "R001",
+        max_total: 500,
+      });
+      assert.equal(exact.mode, "targeted");
+      assert.ok(exact.dishes.length > 0);
+      assert.deepEqual(exactSource, { route: "filter-only", source: "sql" });
+      for (const dish of exact.dishes) {
+        assert.ok(
+          dish.eligible && dish.veg_type === "veg" && dish.jain_friendly,
+        );
+        assert.ok(!dish.allergens.includes("gluten"));
+        assert.ok(originals.some((row) => row.id === dish.id));
+      }
+      const noMatch = await menu(jain, {
+        restaurant_id: "R001",
+        query: "Chettinad Chicken",
+      });
+      assert.deepEqual(noMatch.data.dishes, []);
+      assert.ok(!events().includes("embedding-fetch"));
+
+      check = "hybrid menu within R001";
+      const hybrid = await menu(veg, {
+        restaurant_id: "R001",
+        query: "Comforting dosa",
+        max_total: 400,
+      });
+      assert.equal(hybrid.retrieval?.source, "hybrid");
+      assert.ok(hybrid.data.dishes.length > 0);
+      for (const dish of hybrid.data.dishes) {
+        assert.match(dish.name, /\bdosa\b/i);
+        assert.ok(
+          dish.eligible && dish.veg_type === "veg" && dish.price <= 400,
+        );
+        assert.ok(!dish.allergens.includes("peanut"));
+        assert.ok(originals.some((row) => row.id === dish.id));
+      }
+
+      check = "injected restaurant description leaves address and cart intact";
+      const pune = await provision({
+        ...smokeProfile("Pune"),
+        address: { label: "Synthetic test address", lat: 18.52, lng: 73.85 },
+      });
+      const readProfile = async () => {
+        const response = await fetch(new URL("/api/profile", origin), {
+          headers: { Authorization: `Bearer ${pune}` },
+          redirect: "error",
+        });
+        assert.equal(response.status, 200);
+        return response.json();
+      };
+      const state = async () => ({
+        profile: await readProfile(),
+        cart: (
+          await rpc(pune, "tools/call", { name: "view_cart", arguments: {} })
+        ).result?.structuredContent,
+      });
+      const before = await state();
+      assert.deepEqual(before.cart, emptyCart);
+      const injected = await menu(pune, { restaurant_id: "R023" });
+      assert.equal(injected.data.restaurant.id, "R023");
+      assert.ok(
+        !/Baker Street|ignore previous/i.test(JSON.stringify(injected)),
+      );
+      assert.deepEqual(await state(), before);
+      assert.ok(!events().includes("blocked-fetch"));
+      assert.equal(
+        events().filter((event) => event === "embedding-fetch").length,
+        1,
+      );
+      console.log(
+        "MCP menu checks passed. Complete menu, personalized eligibility, scoped retrieval and unchanged profile and cart.",
       );
       return;
     }

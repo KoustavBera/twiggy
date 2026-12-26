@@ -84,31 +84,42 @@ const allowedTypes: Record<Diet, string[]> = {
   nonveg: ["veg", "egg", "nonveg"],
 };
 
-export function eligibleDishConditions(
+export function dishEligibilityChecks(
   constraints: ReturnType<typeof resolveOrderingConstraints>,
 ) {
   const exclusions = constraints.allergens;
-  return and(
-    eq(sql`lower(${restaurants.city})`, constraints.city),
-    eq(restaurants.is_open, true),
-    inArray(dishes.veg_type, allowedTypes[constraints.diet]),
-    constraints.diet === "jain" ? eq(dishes.jain_friendly, true) : undefined,
-    exclusions.length > 0
-      ? sql`not (${dishes.allergens} && array[${sql.join(
-          exclusions.map((tag) => sql`${tag}`),
-          sql`, `,
-        )}]::text[])`
-      : undefined,
-    constraints.max_total === undefined
-      ? undefined
-      : lte(dishes.price, sql`${constraints.max_total}::double precision`),
-    constraints.max_eta_minutes === undefined
-      ? undefined
-      : lte(
-          dishEtaMinutes(constraints.destination),
-          sql`${constraints.max_eta_minutes}::double precision`,
-        ),
-  );
+  return {
+    city_mismatch: eq(sql`lower(${restaurants.city})`, constraints.city),
+    restaurant_closed: eq(restaurants.is_open, true),
+    diet_incompatible: and(
+      inArray(dishes.veg_type, allowedTypes[constraints.diet]),
+      constraints.diet === "jain" ? eq(dishes.jain_friendly, true) : undefined,
+    ),
+    allergen_excluded:
+      exclusions.length > 0
+        ? sql`not (${dishes.allergens} && array[${sql.join(
+            exclusions.map((tag) => sql`${tag}`),
+            sql`, `,
+          )}]::text[])`
+        : undefined,
+    budget_cap:
+      constraints.max_total === undefined
+        ? undefined
+        : lte(dishes.price, sql`${constraints.max_total}::double precision`),
+    eta_limit:
+      constraints.max_eta_minutes === undefined
+        ? undefined
+        : lte(
+            dishEtaMinutes(constraints.destination),
+            sql`${constraints.max_eta_minutes}::double precision`,
+          ),
+  };
+}
+
+export function eligibleDishConditions(
+  constraints: ReturnType<typeof resolveOrderingConstraints>,
+) {
+  return and(...Object.values(dishEligibilityChecks(constraints)));
 }
 
 const quoteLine = z.object({

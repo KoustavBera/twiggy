@@ -1,3 +1,5 @@
+import { getMenu } from "../commerce/menu";
+import { menuArgumentsSchema, menuResultsSchema } from "../contracts/menu";
 import { OrderingConstraintError } from "../commerce/checks";
 import { searchRestaurants } from "../commerce/search";
 import {
@@ -88,6 +90,46 @@ export async function serveMcp(
           error instanceof OrderingConstraintError
             ? error.message
             : "Restaurant search is unavailable. Try again.";
+        return { isError: true, content: [{ type: "text", text }] };
+      }
+    },
+  );
+  server.registerTool(
+    "get_menu",
+    {
+      description:
+        "Browse a restaurant menu with personal eligibility flags. Supply a query or filters for eligible recommendations only. Allergens are catalogue tags. This tool cannot change an order.",
+      inputSchema: menuArgumentsSchema,
+      outputSchema: menuResultsSchema,
+      annotations: { readOnlyHint: true },
+    },
+    async (input) => {
+      try {
+        const { menu, retrieval } = await getMenu(principal.userId, input);
+        const count = menu.dishes.length;
+        const text =
+          menu.mode === "browse"
+            ? `Menu contains ${count} dishes. Check each dish's eligibility before selection.`
+            : count
+              ? `Found ${count} eligible dishes.`
+              : "No eligible menu items matched.";
+        const degraded =
+          retrieval && "degraded" in retrieval && retrieval.degraded;
+        return {
+          content: [
+            {
+              type: "text",
+              text: degraded ? `${text} Showing keyword results.` : text,
+            },
+          ],
+          structuredContent: menu,
+          ...(retrieval ? { _meta: { "twiggy/retrieval": retrieval } } : {}),
+        };
+      } catch (error) {
+        const text =
+          error instanceof OrderingConstraintError
+            ? error.message
+            : "Menu unavailable. Try again.";
         return { isError: true, content: [{ type: "text", text }] };
       }
     },

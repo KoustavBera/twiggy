@@ -6,8 +6,11 @@ import {
 import { openDatabase } from "../db/client";
 import { profiles } from "../db/schema";
 
-export async function readOrderingProfile(userId: string) {
-  const { db, close } = openDatabase(process.env.DATABASE_URL);
+export async function readOrderingProfile(
+  userId: string,
+  connection?: ReturnType<typeof openDatabase>,
+) {
+  const { db, close } = connection ?? openDatabase(process.env.DATABASE_URL);
   try {
     const [row] = await db
       .select({ preferences: profiles.preferences })
@@ -15,7 +18,7 @@ export async function readOrderingProfile(userId: string) {
       .where(eq(profiles.userId, userId));
     return row ? storedOrderingProfileSchema.parse(row.preferences) : null;
   } finally {
-    await close();
+    if (!connection) await close();
   }
 }
 
