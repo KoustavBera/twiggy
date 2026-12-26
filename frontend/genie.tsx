@@ -21,11 +21,9 @@ import { AuthScreen } from "./auth-screen";
 import {
   ArrowDownIcon,
   ArrowUpIcon,
-  BoltIcon,
   CheckIcon,
   CloseIcon,
   CopyIcon,
-  FlameIcon,
   GenieMark,
   LogOutIcon,
   MessageIcon,
@@ -36,10 +34,10 @@ import {
   SidebarIcon,
   SlidersIcon,
   StopIcon,
-  TagIcon,
 } from "./icons";
 import { MarkdownText } from "./markdown";
 import { DIET_OPTIONS, ProfileForm } from "./profile-modal";
+import { ThemeToggle } from "./theme-toggle";
 import { MemoryTracePill, ToolActivityPill } from "./tool-activity";
 
 const transport = new DefaultChatTransport({
@@ -57,23 +55,27 @@ const transport = new DefaultChatTransport({
   }),
 });
 
-type QuickMode = "fastest" | "budget" | "spicy";
-
-const QUICK_MODES: Array<{
-  id: QuickMode;
-  label: string;
-  hint: string;
-}> = [
-  { id: "fastest", label: "Fastest", hint: "fastest delivery" },
-  { id: "budget", label: "Lowest price", hint: "lowest price" },
-  { id: "spicy", label: "Spicy", hint: "spicy" },
-];
-
-const SUGGESTIONS = [
-  "Best-rated dishes near me",
-  "Something filling under ₹300",
-  "Fastest delivery right now",
-  "Check what's in my cart",
+const PROMPT_TEMPLATES: Array<{ label: string; prompt: string }> = [
+  {
+    label: "Top rated near me",
+    prompt: "Find the highest-rated dishes near me",
+  },
+  {
+    label: "Dinner under ₹300",
+    prompt: "Suggest a filling dinner under ₹300",
+  },
+  {
+    label: "Spicy in 30 min",
+    prompt: "Something spicy delivered within 30 minutes",
+  },
+  {
+    label: "Explore a menu",
+    prompt: "Show me a great restaurant menu to browse",
+  },
+  {
+    label: "What's in my cart?",
+    prompt: "What's in my cart right now?",
+  },
 ];
 
 type ChatSession = {
@@ -120,27 +122,24 @@ function CopyButton({ text }: { text: string }) {
   );
 }
 
-function QuickModeIcon({ id }: { id: QuickMode }) {
-  if (id === "fastest") return <BoltIcon size={13} />;
-  if (id === "budget") return <TagIcon size={13} />;
-  return <FlameIcon size={13} />;
-}
-
 function Conversation({
   token,
   conversationId,
   initialMessages,
   onPersist,
   focusSignal,
+  prefillRequest,
+  onPrefillApplied,
 }: {
   token: string;
   conversationId: string;
   initialMessages: UIMessage[];
   onPersist: (id: string, messages: UIMessage[]) => void;
   focusSignal: number;
+  prefillRequest: { text: string; seq: number } | null;
+  onPrefillApplied: () => void;
 }) {
   const [draft, setDraft] = useState("");
-  const [activeModes, setActiveModes] = useState<QuickMode[]>([]);
   const [showScrollDown, setShowScrollDown] = useState(false);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
@@ -181,6 +180,24 @@ function Conversation({
   }, [focusSignal, conversationId]);
 
   useEffect(() => {
+    if (!prefillRequest) return;
+    // Deferring state update avoids synchronous setState inside effect lint warning
+    const timer = window.setTimeout(() => {
+      setDraft(prefillRequest.text);
+      onPrefillApplied();
+      const el = textareaRef.current;
+      if (el) {
+        el.focus();
+        el.setSelectionRange(
+          prefillRequest.text.length,
+          prefillRequest.text.length,
+        );
+      }
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [prefillRequest, onPrefillApplied]);
+
+  useEffect(() => {
     if (!hasMessages) return;
     const container = scrollContainerRef.current;
     if (!container || !stickToBottomRef.current) return;
@@ -208,35 +225,27 @@ function Conversation({
     container.scrollTo({ top: container.scrollHeight, behavior: "smooth" });
   }
 
-  function toggleMode(mode: QuickMode) {
-    setActiveModes((prev) =>
-      prev.includes(mode)
-        ? prev.filter((item) => item !== mode)
-        : [...prev, mode],
-    );
-    textareaRef.current?.focus();
+  function applyTemplate(template: string) {
+    setDraft(template);
+    window.requestAnimationFrame(() => {
+      const el = textareaRef.current;
+      if (!el) return;
+      el.focus();
+      el.setSelectionRange(template.length, template.length);
+    });
   }
 
   function sendText(rawText: string) {
     const trimmed = rawText.trim();
     if (!trimmed || busy) return;
 
-    const hints = activeModes
-      .map((modeId) => QUICK_MODES.find((m) => m.id === modeId)?.hint)
-      .filter((hint): hint is string => Boolean(hint))
-      .filter((hint) => !trimmed.toLowerCase().includes(hint.toLowerCase()));
-
-    const finalText =
-      hints.length > 0 ? `${trimmed} (${hints.join(", ")})` : trimmed;
-
     setDraft("");
-    setActiveModes([]);
     stickToBottomRef.current = true;
     setShowScrollDown(false);
     if (error) clearError();
 
     void sendMessage(
-      { text: finalText },
+      { text: trimmed },
       {
         headers: { Authorization: `Bearer ${token}` },
         body: { conversationId },
@@ -250,7 +259,11 @@ function Conversation({
   }
 
   function handleKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
-    if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
+    if (
+      event.key === "Enter" &&
+      !event.shiftKey &&
+      !event.nativeEvent.isComposing
+    ) {
       event.preventDefault();
       sendText(draft);
     }
@@ -277,23 +290,9 @@ function Conversation({
         aria-label="Message Genie"
       />
       <div className="composer-footer">
-        <div className="mode-pills" role="group" aria-label="Search modifiers">
-          {QUICK_MODES.map((mode) => {
-            const active = activeModes.includes(mode.id);
-            return (
-              <button
-                key={mode.id}
-                type="button"
-                className={`mode-pill${active ? " is-active" : ""}`}
-                aria-pressed={active}
-                onClick={() => toggleMode(mode.id)}
-              >
-                <QuickModeIcon id={mode.id} />
-                <span>{mode.label}</span>
-              </button>
-            );
-          })}
-        </div>
+        <span className="composer-kbd-hint" aria-hidden="true">
+          <kbd>Enter</kbd> to send · <kbd>Ctrl</kbd>+<kbd>K</kbd> search
+        </span>
 
         <div className="composer-actions">
           {busy ? (
@@ -330,19 +329,25 @@ function Conversation({
             <GenieMark size={30} className="welcome-mark" />
             <h1>What are you craving today?</h1>
           </div>
-          {composerElement}
-          <div className="suggestion-row" aria-label="Suggested prompts">
-            {SUGGESTIONS.map((suggestion) => (
+
+          <div
+            className="cloud-thoughts"
+            aria-label="Prompt templates"
+          >
+            {PROMPT_TEMPLATES.map((tpl, idx) => (
               <button
-                key={suggestion}
+                key={tpl.label}
                 type="button"
-                className="suggestion-chip"
-                onClick={() => sendText(suggestion)}
+                className={`thought-cloud cloud-${idx + 1}`}
+                title={tpl.prompt}
+                onClick={() => applyTemplate(tpl.prompt)}
               >
-                {suggestion}
+                <span className="thought-cloud-text">{tpl.label}</span>
               </button>
             ))}
           </div>
+
+          {composerElement}
         </div>
       </section>
     );
@@ -500,6 +505,10 @@ export function Genie() {
     Record<string, UIMessage[]>
   >({});
   const [focusSignal, setFocusSignal] = useState(0);
+  const [prefillRequest, setPrefillRequest] = useState<{
+    text: string;
+    seq: number;
+  } | null>(null);
 
   const searchInputRef = useRef<HTMLInputElement>(null);
 
@@ -509,6 +518,10 @@ export function Genie() {
     setSearchOpen(false);
     setSearchQuery("");
     setFocusSignal((prev) => prev + 1);
+  }, []);
+
+  const clearPrefill = useCallback(() => {
+    setPrefillRequest(null);
   }, []);
 
   const persistMessages = useCallback((id: string, msgs: UIMessage[]) => {
@@ -563,6 +576,7 @@ export function Genie() {
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
         if (!token || !profile) return;
         event.preventDefault();
+        event.stopPropagation();
         setSearchOpen((prev) => !prev);
       } else if (event.key === "Escape") {
         setSearchOpen(false);
@@ -570,8 +584,8 @@ export function Genie() {
         if (window.innerWidth < 860) setSidebarOpen(false);
       }
     }
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
   }, [token, profile]);
 
   useEffect(() => {
@@ -586,9 +600,22 @@ export function Genie() {
     return sessions.filter((item) => item.title.toLowerCase().includes(q));
   }, [sessions, searchQuery]);
 
+  const filteredTemplates = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return PROMPT_TEMPLATES;
+    return PROMPT_TEMPLATES.filter(
+      (item) =>
+        item.label.toLowerCase().includes(q) ||
+        item.prompt.toLowerCase().includes(q),
+    );
+  }, [searchQuery]);
+
   if (!token) {
     return (
       <main className="app-shell">
+        <div className="floating-top-right">
+          <ThemeToggle />
+        </div>
         <AuthScreen onAuthenticated={handleAuthenticated} />
       </main>
     );
@@ -597,7 +624,8 @@ export function Genie() {
   if (!profile) {
     return (
       <main className="app-shell">
-        <div className="floating-top-right">
+        <div className="floating-top-right topbar-right">
+          <ThemeToggle />
           <button
             type="button"
             className="quiet-pill-btn"
@@ -665,7 +693,9 @@ export function Genie() {
         <div className="sidebar-list">
           <p className="sidebar-section-label">This session</p>
           {sessions.length === 0 ? (
-            <p className="sidebar-empty">Your conversations will appear here.</p>
+            <p className="sidebar-empty">
+              Your conversations will appear here.
+            </p>
           ) : (
             sessions.map((item) => (
               <button
@@ -730,7 +760,11 @@ export function Genie() {
                 >
                   <GenieMark size={22} />
                 </button>
-                <div className="floating-pill-nav" role="toolbar" aria-label="Chat controls">
+                <div
+                  className="floating-pill-nav"
+                  role="toolbar"
+                  aria-label="Chat controls"
+                >
                   <button
                     type="button"
                     className="pill-nav-btn"
@@ -742,12 +776,13 @@ export function Genie() {
                   </button>
                   <button
                     type="button"
-                    className="pill-nav-btn"
-                    aria-label="Search chats (Ctrl+K)"
-                    title="Search (⌘K)"
+                    className="pill-nav-btn search-shortcut-btn"
+                    aria-label="Search chats and templates (Ctrl+K)"
+                    title="Search (Ctrl+K)"
                     onClick={() => setSearchOpen(true)}
                   >
                     <SearchIcon size={15} />
+                    <span className="shortcut-kbd">Ctrl K</span>
                   </button>
                   <button
                     type="button"
@@ -782,6 +817,7 @@ export function Genie() {
               </span>
               <span>{dietLabel(profile.diet)}</span>
             </button>
+            <ThemeToggle />
             <button
               type="button"
               className="icon-pill-btn"
@@ -801,6 +837,8 @@ export function Genie() {
           initialMessages={activeMessages}
           onPersist={persistMessages}
           focusSignal={focusSignal}
+          prefillRequest={prefillRequest}
+          onPrefillApplied={clearPrefill}
         />
       </div>
 
@@ -819,10 +857,10 @@ export function Genie() {
 
       {searchOpen && (
         <div
-          className="modal-backdrop"
+          className="modal-backdrop search-backdrop"
           role="dialog"
           aria-modal="true"
-          aria-label="Search chats"
+          aria-label="Search chats and prompt templates"
           onClick={(event) => {
             if (event.target === event.currentTarget) setSearchOpen(false);
           }}
@@ -835,9 +873,18 @@ export function Genie() {
                 type="text"
                 value={searchQuery}
                 onChange={(event) => setSearchQuery(event.target.value)}
-                placeholder="Search session chats…"
-                aria-label="Search session chats"
+                onKeyDown={(event) => {
+                  if (event.key === "Enter" && filteredSessions.length > 0) {
+                    const first = filteredSessions[0];
+                    setConversationId(first.id);
+                    setSearchOpen(false);
+                    setSearchQuery("");
+                  }
+                }}
+                placeholder="Search chats or prompt templates…"
+                aria-label="Search chats or prompt templates"
               />
+              <kbd className="palette-esc">Esc</kbd>
               <button
                 type="button"
                 className="icon-ghost-btn"
@@ -856,24 +903,59 @@ export function Genie() {
                 <PlusIcon size={14} />
                 <span>Start a new chat</span>
               </button>
-              {filteredSessions.map((item) => (
-                <button
-                  key={item.id}
-                  type="button"
-                  className="palette-item"
-                  onClick={() => {
-                    setConversationId(item.id);
-                    setSearchOpen(false);
-                    setSearchQuery("");
-                  }}
-                >
-                  <MessageIcon size={14} />
-                  <span>{item.title}</span>
-                </button>
-              ))}
-              {sessions.length > 0 && filteredSessions.length === 0 && (
-                <p className="palette-empty">No matching chats.</p>
+
+              {filteredSessions.length > 0 && (
+                <>
+                  <p className="palette-group-label">Session chats</p>
+                  {filteredSessions.map((item) => (
+                    <button
+                      key={item.id}
+                      type="button"
+                      className="palette-item"
+                      onClick={() => {
+                        setConversationId(item.id);
+                        setSearchOpen(false);
+                        setSearchQuery("");
+                      }}
+                    >
+                      <MessageIcon size={14} />
+                      <span>{item.title}</span>
+                    </button>
+                  ))}
+                </>
               )}
+
+              {filteredTemplates.length > 0 && (
+                <>
+                  <p className="palette-group-label">Prompt templates</p>
+                  {filteredTemplates.map((tpl) => (
+                    <button
+                      key={tpl.label}
+                      type="button"
+                      className="palette-item"
+                      onClick={() => {
+                        setPrefillRequest({
+                          text: tpl.prompt,
+                          seq: Date.now(),
+                        });
+                        setSearchOpen(false);
+                        setSearchQuery("");
+                      }}
+                    >
+                      <GenieMark size={13} />
+                      <span>{tpl.label}</span>
+                      <span className="palette-item-hint">{tpl.prompt}</span>
+                    </button>
+                  ))}
+                </>
+              )}
+
+              {filteredSessions.length === 0 &&
+                filteredTemplates.length === 0 && (
+                  <p className="palette-empty">
+                    No matching chats or templates.
+                  </p>
+                )}
             </div>
           </div>
         </div>

@@ -49,14 +49,16 @@ export function ProfileForm({
   onSaved: (profile: OrderingProfile) => void;
   onCancel?: () => void;
 }) {
-  const [city, setCity] = useState(initialProfile?.city ?? "Bengaluru");
-  const [diet, setDiet] = useState<OrderingProfile["diet"]>(
-    initialProfile?.diet ?? "nonveg",
+  const [city, setCity] = useState(initialProfile?.city ?? "");
+  const [diet, setDiet] = useState<OrderingProfile["diet"] | "">(
+    initialProfile?.diet ?? "",
   );
-  const [budget, setBudget] = useState(String(initialProfile?.budget ?? 500));
-  const [allergens, setAllergens] = useState<
-    OrderingProfile["allergens"]
-  >(initialProfile?.allergens ?? []);
+  const [budget, setBudget] = useState(
+    initialProfile ? String(initialProfile.budget) : "",
+  );
+  const [allergens, setAllergens] = useState<OrderingProfile["allergens"]>(
+    initialProfile?.allergens ?? [],
+  );
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
 
@@ -66,10 +68,24 @@ export function ProfileForm({
     );
   }
 
+  const parsedBudget = budget.trim() === "" ? NaN : Number(budget);
+  const canSubmit =
+    Boolean(city) &&
+    Boolean(diet) &&
+    Number.isFinite(parsedBudget) &&
+    parsedBudget >= 0;
+
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const numericBudget = Number(budget);
-    if (!Number.isFinite(numericBudget) || numericBudget < 0) {
+    if (!city) {
+      setNotice("Choose your city to continue.");
+      return;
+    }
+    if (!diet) {
+      setNotice("Choose your dietary preference to continue.");
+      return;
+    }
+    if (!Number.isFinite(parsedBudget) || parsedBudget < 0) {
       setNotice("Enter a valid default budget (₹0 or higher).");
       return;
     }
@@ -79,7 +95,7 @@ export function ProfileForm({
       const payload: OrderingProfile = {
         city,
         diet,
-        budget: numericBudget,
+        budget: parsedBudget,
         allergens,
         address: initialProfile?.address ?? null,
       };
@@ -121,7 +137,8 @@ export function ProfileForm({
                 : "Ordering preferences"}
             </h2>
             <p className="auth-sub">
-              Genie applies these rules on every search before ranking dishes.
+              Nothing is pre-selected — Genie applies only the rules you choose
+              before ranking dishes.
             </p>
           </div>
         </div>
@@ -143,7 +160,11 @@ export function ProfileForm({
           <select
             value={city}
             onChange={(event) => setCity(event.target.value)}
+            required
           >
+            <option value="" disabled>
+              Select your city
+            </option>
             {CITIES.map((option) => (
               <option key={option} value={option}>
                 {option}
@@ -158,6 +179,7 @@ export function ProfileForm({
             type="number"
             min={0}
             step={10}
+            placeholder="e.g. 500"
             value={budget}
             onChange={(event) => setBudget(event.target.value)}
             required
@@ -183,7 +205,7 @@ export function ProfileForm({
       </fieldset>
 
       <fieldset className="field-fieldset">
-        <legend>Exclude listed allergens</legend>
+        <legend>Exclude listed allergens (optional)</legend>
         <div className="chip-grid">
           {ALLERGENS.map((item) => {
             const active = allergens.includes(item.value);
@@ -224,7 +246,11 @@ export function ProfileForm({
             Cancel
           </button>
         )}
-        <button type="submit" className="btn-primary" disabled={busy}>
+        <button
+          type="submit"
+          className="btn-primary"
+          disabled={busy || !canSubmit}
+        >
           {busy
             ? "Saving…"
             : mode === "onboarding"
