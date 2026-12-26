@@ -1,0 +1,255 @@
+"use client";
+
+import { useState, type FormEvent } from "react";
+import type { OrderingProfile } from "../backend/contracts/profile";
+import { CloseIcon, GenieMark } from "./icons";
+
+export const CITIES = [
+  "Bengaluru",
+  "Mumbai",
+  "Delhi",
+  "Hyderabad",
+  "Chennai",
+  "Pune",
+] as const;
+
+export const DIET_OPTIONS: Array<{
+  value: OrderingProfile["diet"];
+  label: string;
+}> = [
+  { value: "veg", label: "Veg" },
+  { value: "jain", label: "Jain" },
+  { value: "eggetarian", label: "Eggetarian" },
+  { value: "nonveg", label: "Non-veg" },
+];
+
+export const ALLERGENS: Array<{
+  value: OrderingProfile["allergens"][number];
+  label: string;
+}> = [
+  { value: "dairy", label: "Dairy" },
+  { value: "egg", label: "Egg" },
+  { value: "gluten", label: "Gluten" },
+  { value: "peanut", label: "Peanut" },
+  { value: "shellfish", label: "Shellfish" },
+  { value: "soy", label: "Soy" },
+  { value: "tree_nut", label: "Tree nut" },
+];
+
+export function ProfileForm({
+  token,
+  initialProfile,
+  mode,
+  onSaved,
+  onCancel,
+}: {
+  token: string;
+  initialProfile: OrderingProfile | null;
+  mode: "onboarding" | "edit";
+  onSaved: (profile: OrderingProfile) => void;
+  onCancel?: () => void;
+}) {
+  const [city, setCity] = useState(initialProfile?.city ?? "Bengaluru");
+  const [diet, setDiet] = useState<OrderingProfile["diet"]>(
+    initialProfile?.diet ?? "nonveg",
+  );
+  const [budget, setBudget] = useState(String(initialProfile?.budget ?? 500));
+  const [allergens, setAllergens] = useState<
+    OrderingProfile["allergens"]
+  >(initialProfile?.allergens ?? []);
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState("");
+
+  function toggleAllergen(tag: OrderingProfile["allergens"][number]) {
+    setAllergens((prev) =>
+      prev.includes(tag) ? prev.filter((item) => item !== tag) : [...prev, tag],
+    );
+  }
+
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const numericBudget = Number(budget);
+    if (!Number.isFinite(numericBudget) || numericBudget < 0) {
+      setNotice("Enter a valid default budget (₹0 or higher).");
+      return;
+    }
+    setNotice("");
+    setBusy(true);
+    try {
+      const payload: OrderingProfile = {
+        city,
+        diet,
+        budget: numericBudget,
+        allergens,
+        address: initialProfile?.address ?? null,
+      };
+      const response = await fetch("/api/profile", {
+        method: "PUT",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify(payload),
+      });
+      if (!response.ok) {
+        throw new Error(
+          "Could not save your preferences. Check the fields or sign in again.",
+        );
+      }
+      const data = (await response.json()) as { profile?: OrderingProfile };
+      onSaved(data.profile ?? payload);
+    } catch (error) {
+      setNotice(
+        error instanceof Error
+          ? error.message
+          : "Could not save your preferences.",
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const formContent = (
+    <form className="auth-card profile-card" onSubmit={handleSubmit}>
+      <div className="profile-header">
+        <div className="auth-brand-row">
+          {mode === "onboarding" && <GenieMark size={24} />}
+          <div>
+            <h2>
+              {mode === "onboarding"
+                ? "Set your ordering preferences"
+                : "Ordering preferences"}
+            </h2>
+            <p className="auth-sub">
+              Genie applies these rules on every search before ranking dishes.
+            </p>
+          </div>
+        </div>
+        {mode === "edit" && onCancel && (
+          <button
+            type="button"
+            className="icon-ghost-btn"
+            aria-label="Close preferences"
+            onClick={onCancel}
+          >
+            <CloseIcon size={17} />
+          </button>
+        )}
+      </div>
+
+      <div className="field-row">
+        <label className="field-group">
+          <span>City</span>
+          <select
+            value={city}
+            onChange={(event) => setCity(event.target.value)}
+          >
+            {CITIES.map((option) => (
+              <option key={option} value={option}>
+                {option}
+              </option>
+            ))}
+          </select>
+        </label>
+
+        <label className="field-group">
+          <span>Default budget (₹)</span>
+          <input
+            type="number"
+            min={0}
+            step={10}
+            value={budget}
+            onChange={(event) => setBudget(event.target.value)}
+            required
+          />
+        </label>
+      </div>
+
+      <fieldset className="field-fieldset">
+        <legend>Diet</legend>
+        <div className="segmented-grid">
+          {DIET_OPTIONS.map((option) => (
+            <button
+              key={option.value}
+              type="button"
+              className={`seg-pill${diet === option.value ? " is-active" : ""}`}
+              aria-pressed={diet === option.value}
+              onClick={() => setDiet(option.value)}
+            >
+              {option.label}
+            </button>
+          ))}
+        </div>
+      </fieldset>
+
+      <fieldset className="field-fieldset">
+        <legend>Exclude listed allergens</legend>
+        <div className="chip-grid">
+          {ALLERGENS.map((item) => {
+            const active = allergens.includes(item.value);
+            return (
+              <button
+                key={item.value}
+                type="button"
+                className={`toggle-chip${active ? " is-active" : ""}`}
+                aria-pressed={active}
+                onClick={() => toggleAllergen(item.value)}
+              >
+                {item.label}
+              </button>
+            );
+          })}
+        </div>
+        <p className="field-hint">
+          Filters using catalogue-listed allergen tags only — not a medical
+          guarantee.
+        </p>
+      </fieldset>
+
+      {initialProfile?.address && (
+        <div className="saved-address-note">
+          Saved address: <span>{initialProfile.address.label}</span>
+        </div>
+      )}
+
+      {notice && (
+        <p className="inline-alert" role="alert">
+          {notice}
+        </p>
+      )}
+
+      <div className="profile-actions">
+        {mode === "edit" && onCancel && (
+          <button type="button" className="btn-ghost" onClick={onCancel}>
+            Cancel
+          </button>
+        )}
+        <button type="submit" className="btn-primary" disabled={busy}>
+          {busy
+            ? "Saving…"
+            : mode === "onboarding"
+              ? "Start chatting"
+              : "Save preferences"}
+        </button>
+      </div>
+    </form>
+  );
+
+  if (mode === "edit") {
+    return (
+      <div
+        className="modal-backdrop"
+        role="dialog"
+        aria-modal="true"
+        aria-label="Ordering preferences"
+        onClick={(event) => {
+          if (event.target === event.currentTarget && onCancel) onCancel();
+        }}
+      >
+        {formContent}
+      </div>
+    );
+  }
+
+  return <div className="center-stage">{formContent}</div>;
+}

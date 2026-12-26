@@ -1,20 +1,47 @@
 "use client";
 
-import { searchTrace } from "../backend/contracts/search";
 import { useChat } from "@ai-sdk/react";
-import { DefaultChatTransport, getToolName, isToolUIPart } from "ai";
-import { useState, type FormEvent } from "react";
+import {
+  DefaultChatTransport,
+  getToolName,
+  isToolUIPart,
+  type UIMessage,
+} from "ai";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type FormEvent,
+  type KeyboardEvent,
+} from "react";
+import type { OrderingProfile } from "../backend/contracts/profile";
+import { AuthScreen } from "./auth-screen";
+import {
+  ArrowDownIcon,
+  ArrowUpIcon,
+  BoltIcon,
+  CheckIcon,
+  CloseIcon,
+  CopyIcon,
+  FlameIcon,
+  GenieMark,
+  LogOutIcon,
+  MessageIcon,
+  PlusCircleIcon,
+  PlusIcon,
+  RefreshIcon,
+  SearchIcon,
+  SidebarIcon,
+  SlidersIcon,
+  StopIcon,
+  TagIcon,
+} from "./icons";
+import { MarkdownText } from "./markdown";
+import { DIET_OPTIONS, ProfileForm } from "./profile-modal";
+import { MemoryTracePill, ToolActivityPill } from "./tool-activity";
 
-const cities = ["Bengaluru", "Mumbai", "Delhi", "Hyderabad", "Chennai", "Pune"];
-const allergens = [
-  "dairy",
-  "egg",
-  "gluten",
-  "peanut",
-  "shellfish",
-  "soy",
-  "tree_nut",
-];
 const transport = new DefaultChatTransport({
   api: "/api/chat",
   prepareSendMessagesRequest: ({ messages, body }) => ({
@@ -30,24 +57,186 @@ const transport = new DefaultChatTransport({
   }),
 });
 
+type QuickMode = "fastest" | "budget" | "spicy";
+
+const QUICK_MODES: Array<{
+  id: QuickMode;
+  label: string;
+  hint: string;
+}> = [
+  { id: "fastest", label: "Fastest", hint: "fastest delivery" },
+  { id: "budget", label: "Lowest price", hint: "lowest price" },
+  { id: "spicy", label: "Spicy", hint: "spicy" },
+];
+
+const SUGGESTIONS = [
+  "Best-rated dishes near me",
+  "Something filling under ₹300",
+  "Fastest delivery right now",
+  "Check what's in my cart",
+];
+
+type ChatSession = {
+  id: string;
+  title: string;
+  updatedAt: number;
+};
+
+function dietLabel(diet: OrderingProfile["diet"]) {
+  return DIET_OPTIONS.find((item) => item.value === diet)?.label ?? diet;
+}
+
+function getMessageText(message: UIMessage) {
+  return message.parts
+    .flatMap((part) => (part.type === "text" ? [part.text] : []))
+    .join("\n")
+    .trim();
+}
+
+function CopyButton({ text }: { text: string }) {
+  const [copied, setCopied] = useState(false);
+
+  async function handleCopy() {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1800);
+    } catch {
+      // Clipboard may be unavailable in restricted contexts.
+    }
+  }
+
+  return (
+    <button
+      type="button"
+      className="msg-action-btn"
+      onClick={() => void handleCopy()}
+      aria-label={copied ? "Copied" : "Copy response"}
+      title={copied ? "Copied" : "Copy"}
+    >
+      {copied ? <CheckIcon size={13} /> : <CopyIcon size={13} />}
+      <span>{copied ? "Copied" : "Copy"}</span>
+    </button>
+  );
+}
+
+function QuickModeIcon({ id }: { id: QuickMode }) {
+  if (id === "fastest") return <BoltIcon size={13} />;
+  if (id === "budget") return <TagIcon size={13} />;
+  return <FlameIcon size={13} />;
+}
+
 function Conversation({
   token,
   conversationId,
+  initialMessages,
+  onPersist,
+  focusSignal,
 }: {
   token: string;
   conversationId: string;
+  initialMessages: UIMessage[];
+  onPersist: (id: string, messages: UIMessage[]) => void;
+  focusSignal: number;
 }) {
   const [draft, setDraft] = useState("");
-  const { messages, sendMessage, status, stop, error } = useChat({ transport });
-  const busy = status === "submitted" || status === "streaming";
+  const [activeModes, setActiveModes] = useState<QuickMode[]>([]);
+  const [showScrollDown, setShowScrollDown] = useState(false);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const scrollContainerRef = useRef<HTMLDivElement>(null);
+  const stickToBottomRef = useRef(true);
 
-  function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const text = draft.trim();
-    if (!text || busy) return;
+  const {
+    messages,
+    sendMessage,
+    status,
+    stop,
+    error,
+    clearError,
+    regenerate,
+  } = useChat({
+    id: conversationId,
+    messages: initialMessages,
+    transport,
+  });
+
+  const busy = status === "submitted" || status === "streaming";
+  const hasMessages = messages.length > 0;
+
+  useEffect(() => {
+    if (messages.length > 0) {
+      onPersist(conversationId, messages);
+    }
+  }, [conversationId, messages, onPersist]);
+
+  useEffect(() => {
+    const el = textareaRef.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${Math.min(el.scrollHeight, 180)}px`;
+  }, [draft, hasMessages]);
+
+  useEffect(() => {
+    textareaRef.current?.focus();
+  }, [focusSignal, conversationId]);
+
+  useEffect(() => {
+    if (!hasMessages) return;
+    const container = scrollContainerRef.current;
+    if (!container || !stickToBottomRef.current) return;
+    container.scrollTo({
+      top: container.scrollHeight,
+      behavior: busy ? "auto" : "smooth",
+    });
+  }, [messages, status, hasMessages, busy]);
+
+  function handleScroll() {
+    const container = scrollContainerRef.current;
+    if (!container) return;
+    const distance =
+      container.scrollHeight - container.scrollTop - container.clientHeight;
+    const nearBottom = distance < 100;
+    stickToBottomRef.current = nearBottom;
+    setShowScrollDown(!nearBottom);
+  }
+
+  function scrollToBottom() {
+    const container = scrollContainerRef.current;
+    if (!container) return;
+    stickToBottomRef.current = true;
+    setShowScrollDown(false);
+    container.scrollTo({ top: container.scrollHeight, behavior: "smooth" });
+  }
+
+  function toggleMode(mode: QuickMode) {
+    setActiveModes((prev) =>
+      prev.includes(mode)
+        ? prev.filter((item) => item !== mode)
+        : [...prev, mode],
+    );
+    textareaRef.current?.focus();
+  }
+
+  function sendText(rawText: string) {
+    const trimmed = rawText.trim();
+    if (!trimmed || busy) return;
+
+    const hints = activeModes
+      .map((modeId) => QUICK_MODES.find((m) => m.id === modeId)?.hint)
+      .filter((hint): hint is string => Boolean(hint))
+      .filter((hint) => !trimmed.toLowerCase().includes(hint.toLowerCase()));
+
+    const finalText =
+      hints.length > 0 ? `${trimmed} (${hints.join(", ")})` : trimmed;
+
     setDraft("");
+    setActiveModes([]);
+    stickToBottomRef.current = true;
+    setShowScrollDown(false);
+    if (error) clearError();
+
     void sendMessage(
-      { text },
+      { text: finalText },
       {
         headers: { Authorization: `Bearer ${token}` },
         body: { conversationId },
@@ -55,276 +244,639 @@ function Conversation({
     ).catch(() => undefined);
   }
 
+  function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    sendText(draft);
+  }
+
+  function handleKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
+    if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
+      event.preventDefault();
+      sendText(draft);
+    }
+  }
+
+  const composerElement = (
+    <form
+      className="composer-card"
+      onSubmit={handleSubmit}
+      aria-label="Send a message to Genie"
+    >
+      <label className="sr-only" htmlFor="genie-prompt">
+        Message Genie
+      </label>
+      <textarea
+        ref={textareaRef}
+        id="genie-prompt"
+        rows={1}
+        value={draft}
+        maxLength={4_000}
+        onChange={(event) => setDraft(event.target.value)}
+        onKeyDown={handleKeyDown}
+        placeholder="Message Genie"
+        aria-label="Message Genie"
+      />
+      <div className="composer-footer">
+        <div className="mode-pills" role="group" aria-label="Search modifiers">
+          {QUICK_MODES.map((mode) => {
+            const active = activeModes.includes(mode.id);
+            return (
+              <button
+                key={mode.id}
+                type="button"
+                className={`mode-pill${active ? " is-active" : ""}`}
+                aria-pressed={active}
+                onClick={() => toggleMode(mode.id)}
+              >
+                <QuickModeIcon id={mode.id} />
+                <span>{mode.label}</span>
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="composer-actions">
+          {busy ? (
+            <button
+              type="button"
+              className="send-circle is-stop"
+              onClick={() => void stop()}
+              aria-label="Stop generating"
+              title="Stop"
+            >
+              <StopIcon size={13} />
+            </button>
+          ) : (
+            <button
+              type="submit"
+              className="send-circle"
+              disabled={!draft.trim()}
+              aria-label="Send message"
+              title="Send"
+            >
+              <ArrowUpIcon size={17} />
+            </button>
+          )}
+        </div>
+      </div>
+    </form>
+  );
+
+  if (!hasMessages) {
+    return (
+      <section className="welcome-stage" aria-label="Start a conversation">
+        <div className="welcome-inner">
+          <div className="welcome-heading">
+            <GenieMark size={30} className="welcome-mark" />
+            <h1>What are you craving today?</h1>
+          </div>
+          {composerElement}
+          <div className="suggestion-row" aria-label="Suggested prompts">
+            {SUGGESTIONS.map((suggestion) => (
+              <button
+                key={suggestion}
+                type="button"
+                className="suggestion-chip"
+                onClick={() => sendText(suggestion)}
+              >
+                {suggestion}
+              </button>
+            ))}
+          </div>
+        </div>
+      </section>
+    );
+  }
+
   return (
-    <section className="conversation" aria-label="Genie chat">
+    <section className="chat-stage" aria-label="Genie chat">
       <div
-        className="transcript"
+        ref={scrollContainerRef}
+        className="chat-scroll"
+        onScroll={handleScroll}
         role="log"
         aria-label="Conversation"
         aria-live="polite"
         aria-busy={busy}
       >
-        {messages.length === 0 && (
-          <p className="empty">What are you in the mood for?</p>
-        )}
-        {messages.map((message) => (
-          <article className={`message ${message.role}`} key={message.id}>
-            <strong>{message.role === "user" ? "You" : "Genie"}</strong>
-            {message.parts.map((part, index) => {
-              if (part.type === "text") return <p key={index}>{part.text}</p>;
-              if (!isToolUIPart(part)) return null;
-              const toolName = getToolName(part);
-              const label = toolName.replaceAll("_", " ");
-              const returnedError =
-                part.state === "output-available" &&
-                typeof part.output === "object" &&
-                part.output !== null &&
-                "isError" in part.output &&
-                part.output.isError === true;
-              const failed = part.state === "output-error" || returnedError;
+        <div className="chat-column">
+          {messages.map((message) => {
+            const isUser = message.role === "user";
+            const copyableText = !isUser ? getMessageText(message) : "";
+
+            if (isUser) {
               return (
-                <details className="tool-activity" key={part.toolCallId}>
-                  <summary>
-                    {label} ·{" "}
-                    {failed
-                      ? "failed"
-                      : part.state === "output-available"
-                        ? "complete"
-                        : "running"}
-                  </summary>
-                  {part.state === "output-available" && !failed && (
-                    <pre>
-                      {JSON.stringify(
-                        toolName === "search_restaurants"
-                          ? {
-                              filters: searchTrace(part.input),
-                              results: part.output,
-                            }
-                          : part.output,
-                        null,
-                        2,
-                      )}
-                    </pre>
-                  )}
-                  {failed && <p>Tool request failed.</p>}
-                </details>
+                <article className="msg-row is-user" key={message.id}>
+                  <div className="user-bubble">
+                    {message.parts.map((part, index) =>
+                      part.type === "text" ? (
+                        <p key={index}>{part.text}</p>
+                      ) : null,
+                    )}
+                  </div>
+                </article>
               );
-            })}
-          </article>
-        ))}
-        {status === "submitted" && <p role="status">Connecting to Genie…</p>}
-        {error && (
-          <p role="alert">
-            Genie could not respond. Try again, or sign in again if your session
-            expired.
-          </p>
-        )}
+            }
+
+            return (
+              <article className="msg-row is-assistant" key={message.id}>
+                <div className="assistant-avatar" aria-hidden="true">
+                  <GenieMark size={20} />
+                </div>
+                <div className="assistant-content">
+                  {message.parts.map((part, index) => {
+                    if (isToolUIPart(part)) {
+                      const toolName = getToolName(part);
+                      const output =
+                        part.state === "output-available"
+                          ? part.output
+                          : undefined;
+                      return (
+                        <ToolActivityPill
+                          key={part.toolCallId}
+                          toolName={toolName}
+                          state={part.state}
+                          input={part.input}
+                          output={output}
+                        />
+                      );
+                    }
+                    if (part.type === "data-memory") {
+                      return (
+                        <div className="memory-row" key={`mem-${index}`}>
+                          <MemoryTracePill data={part.data} />
+                        </div>
+                      );
+                    }
+                    if (part.type === "text") {
+                      return (
+                        <MarkdownText
+                          key={`txt-${index}`}
+                          content={part.text}
+                        />
+                      );
+                    }
+                    return null;
+                  })}
+                  {copyableText && !busy && (
+                    <div className="msg-actions">
+                      <CopyButton text={copyableText} />
+                    </div>
+                  )}
+                </div>
+              </article>
+            );
+          })}
+
+          {status === "submitted" && (
+            <div className="msg-row is-assistant" role="status">
+              <div className="assistant-avatar" aria-hidden="true">
+                <GenieMark size={20} className="is-thinking" />
+              </div>
+              <div className="thinking-line">
+                <span className="pulse-dot" aria-hidden="true" />
+                <span>Genie is thinking…</span>
+              </div>
+            </div>
+          )}
+
+          {error && (
+            <div className="chat-error-banner" role="alert">
+              <span>
+                Genie could not respond. Try again, or sign in again if your
+                session expired.
+              </span>
+              <button
+                type="button"
+                className="retry-btn"
+                onClick={() =>
+                  void regenerate({
+                    headers: { Authorization: `Bearer ${token}` },
+                    body: { conversationId },
+                  }).catch(() => undefined)
+                }
+              >
+                <RefreshIcon size={13} />
+                <span>Retry</span>
+              </button>
+            </div>
+          )}
+        </div>
       </div>
-      <form className="composer" onSubmit={submit}>
-        <label className="sr-only" htmlFor="prompt">
-          Message Genie
-        </label>
-        <input
-          id="prompt"
-          value={draft}
-          maxLength={4_000}
-          onChange={(event) => setDraft(event.target.value)}
-          placeholder="Ask for a dish or a menu"
-        />
-        {busy ? (
-          <button type="button" onClick={() => void stop()}>
-            Stop
-          </button>
-        ) : (
-          <button disabled={!draft.trim()} type="submit">
-            Send
+
+      <div className="composer-dock">
+        {showScrollDown && (
+          <button
+            type="button"
+            className="scroll-bottom-btn"
+            aria-label="Scroll to latest message"
+            onClick={scrollToBottom}
+          >
+            <ArrowDownIcon size={15} />
           </button>
         )}
-      </form>
+        <div className="composer-dock-inner">
+          {composerElement}
+          <p className="composer-disclaimer">
+            Allergen tags reflect catalogue listings only — verify before
+            ordering for severe allergies.
+          </p>
+        </div>
+      </div>
     </section>
   );
 }
 
 export function Genie() {
   const [token, setToken] = useState<string | null>(null);
+  const [profile, setProfile] = useState<OrderingProfile | null>(null);
+  const [showProfileModal, setShowProfileModal] = useState(false);
+  const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [searchQuery, setSearchQuery] = useState("");
   const [conversationId, setConversationId] = useState("");
-  const [needsProfile, setNeedsProfile] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [notice, setNotice] = useState("");
+  const [sessions, setSessions] = useState<ChatSession[]>([]);
+  const [messageStore, setMessageStore] = useState<
+    Record<string, UIMessage[]>
+  >({});
+  const [focusSignal, setFocusSignal] = useState(0);
 
-  async function signIn(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const form = new FormData(event.currentTarget);
-    setNotice("");
-    setBusy(true);
-    try {
-      const response = await fetch("/api/auth/login", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          email: form.get("email"),
-          password: form.get("password"),
-        }),
-      });
-      if (!response.ok)
-        throw new Error(
-          response.status === 401
-            ? "Check your email and password."
-            : "Sign-in unavailable. Try again.",
-        );
-      const { token: bearer } = await response.json();
-      const profile = await fetch("/api/profile", {
-        headers: { Authorization: `Bearer ${bearer}` },
-      });
-      if (!profile.ok)
-        throw new Error("Could not load your ordering profile. Try again.");
-      setNeedsProfile(!(await profile.json()).profile);
-      setConversationId(crypto.randomUUID());
-      setToken(bearer);
-    } catch (error) {
-      setNotice(
-        error instanceof Error ? error.message : "Sign-in unavailable.",
-      );
-    } finally {
-      setBusy(false);
-    }
+  const searchInputRef = useRef<HTMLInputElement>(null);
+
+  const startNewChat = useCallback(() => {
+    const id = crypto.randomUUID();
+    setConversationId(id);
+    setSearchOpen(false);
+    setSearchQuery("");
+    setFocusSignal((prev) => prev + 1);
+  }, []);
+
+  const persistMessages = useCallback((id: string, msgs: UIMessage[]) => {
+    if (msgs.length === 0) return;
+    setMessageStore((prev) => {
+      if (prev[id] === msgs) return prev;
+      return { ...prev, [id]: msgs };
+    });
+    const firstUser = msgs.find((msg) => msg.role === "user");
+    const rawTitle = firstUser ? getMessageText(firstUser) : "New chat";
+    const title =
+      rawTitle.length > 42 ? `${rawTitle.slice(0, 42).trim()}…` : rawTitle;
+    setSessions((prev) => {
+      const existing = prev.find((item) => item.id === id);
+      if (existing && existing.title === title) return prev;
+      const nextItem: ChatSession = {
+        id,
+        title: title || "New chat",
+        updatedAt: Date.now(),
+      };
+      return [nextItem, ...prev.filter((item) => item.id !== id)];
+    });
+  }, []);
+
+  function handleAuthenticated(
+    bearer: string,
+    loadedProfile: OrderingProfile | null,
+  ) {
+    const id = crypto.randomUUID();
+    setToken(bearer);
+    setProfile(loadedProfile);
+    setConversationId(id);
+    setSessions([]);
+    setMessageStore({});
+    setSidebarOpen(false);
+    setShowProfileModal(false);
   }
 
-  async function saveProfile(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const form = new FormData(event.currentTarget);
-    setNotice("");
-    setBusy(true);
-    try {
-      const response = await fetch("/api/profile", {
-        method: "PUT",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${token}`,
-        },
-        body: JSON.stringify({
-          city: form.get("city"),
-          diet: form.get("diet"),
-          budget: Number(form.get("budget")),
-          allergens: form.getAll("allergen"),
-          address: null,
-        }),
-      });
-      if (!response.ok)
-        throw new Error(
-          "Could not save your profile. Check the form or sign in again.",
-        );
-      setNeedsProfile(false);
-    } catch (error) {
-      setNotice(
-        error instanceof Error ? error.message : "Could not save your profile.",
-      );
-    } finally {
-      setBusy(false);
-    }
+  function handleSignOut() {
+    setToken(null);
+    setProfile(null);
+    setConversationId("");
+    setSessions([]);
+    setMessageStore({});
+    setSidebarOpen(false);
+    setShowProfileModal(false);
+    setSearchOpen(false);
   }
+
+  useEffect(() => {
+    function onKeyDown(event: globalThis.KeyboardEvent) {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
+        if (!token || !profile) return;
+        event.preventDefault();
+        setSearchOpen((prev) => !prev);
+      } else if (event.key === "Escape") {
+        setSearchOpen(false);
+        setShowProfileModal(false);
+        if (window.innerWidth < 860) setSidebarOpen(false);
+      }
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [token, profile]);
+
+  useEffect(() => {
+    if (searchOpen) {
+      searchInputRef.current?.focus();
+    }
+  }, [searchOpen]);
+
+  const filteredSessions = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return sessions;
+    return sessions.filter((item) => item.title.toLowerCase().includes(q));
+  }, [sessions, searchQuery]);
+
+  if (!token) {
+    return (
+      <main className="app-shell">
+        <AuthScreen onAuthenticated={handleAuthenticated} />
+      </main>
+    );
+  }
+
+  if (!profile) {
+    return (
+      <main className="app-shell">
+        <div className="floating-top-right">
+          <button
+            type="button"
+            className="quiet-pill-btn"
+            onClick={handleSignOut}
+          >
+            <LogOutIcon size={14} />
+            <span>Sign out</span>
+          </button>
+        </div>
+        <ProfileForm
+          token={token}
+          initialProfile={null}
+          mode="onboarding"
+          onSaved={(saved) => setProfile(saved)}
+        />
+      </main>
+    );
+  }
+
+  const activeMessages = messageStore[conversationId] ?? [];
+  const activeSession = sessions.find((item) => item.id === conversationId);
 
   return (
-    <main className="workspace">
-      <header className="topbar">
-        <div>
-          <h1>Twiggy Genie</h1>
-          <p>Find a dish or explore a menu.</p>
+    <main className={`app-shell${sidebarOpen ? " has-sidebar" : ""}`}>
+      {sidebarOpen && (
+        <div
+          className="sidebar-backdrop"
+          aria-hidden="true"
+          onClick={() => setSidebarOpen(false)}
+        />
+      )}
+
+      <aside
+        className={`sidebar${sidebarOpen ? " is-open" : ""}`}
+        aria-label="Chat history and profile"
+        aria-hidden={!sidebarOpen}
+      >
+        <div className="sidebar-head">
+          <div className="sidebar-brand">
+            <GenieMark size={20} />
+            <span>Twiggy Genie</span>
+          </div>
+          <button
+            type="button"
+            className="icon-ghost-btn"
+            aria-label="Close sidebar"
+            onClick={() => setSidebarOpen(false)}
+          >
+            <SidebarIcon size={17} />
+          </button>
         </div>
-        {token && !needsProfile && (
+
+        <button
+          type="button"
+          className="new-chat-sidebar-btn"
+          onClick={() => {
+            startNewChat();
+            if (window.innerWidth < 860) setSidebarOpen(false);
+          }}
+        >
+          <PlusIcon size={15} />
+          <span>New chat</span>
+        </button>
+
+        <div className="sidebar-list">
+          <p className="sidebar-section-label">This session</p>
+          {sessions.length === 0 ? (
+            <p className="sidebar-empty">Your conversations will appear here.</p>
+          ) : (
+            sessions.map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                className={`sidebar-chat-item${item.id === conversationId ? " is-active" : ""}`}
+                onClick={() => {
+                  setConversationId(item.id);
+                  if (window.innerWidth < 860) setSidebarOpen(false);
+                }}
+              >
+                <MessageIcon size={13} />
+                <span>{item.title}</span>
+              </button>
+            ))
+          )}
+        </div>
+
+        <div className="sidebar-foot">
           <button
-            className="quiet"
-            onClick={() => setConversationId(crypto.randomUUID())}
+            type="button"
+            className="sidebar-profile-card"
+            onClick={() => setShowProfileModal(true)}
           >
-            New chat
-          </button>
-        )}
-        {token && (
-          <button
-            className="quiet"
-            onClick={() => {
-              setToken(null);
-              setConversationId("");
-              setNotice("");
-            }}
-          >
-            Sign out
-          </button>
-        )}
-      </header>
-      {!token ? (
-        <form className="panel" onSubmit={signIn}>
-          <h2>Sign in</h2>
-          <label>
-            Email{" "}
-            <input type="email" name="email" autoComplete="username" required />
-          </label>
-          <label>
-            Password{" "}
-            <input
-              type="password"
-              name="password"
-              autoComplete="current-password"
-              required
-            />
-          </label>
-          {notice && <p role="alert">{notice}</p>}
-          <button type="submit" disabled={busy}>
-            {busy ? "Signing in…" : "Sign in"}
-          </button>
-        </form>
-      ) : needsProfile ? (
-        <form className="panel" onSubmit={saveProfile}>
-          <h2>Ordering profile</h2>
-          <label>
-            City{" "}
-            <select name="city">
-              {cities.map((city) => (
-                <option key={city}>{city}</option>
-              ))}
-            </select>
-          </label>
-          <label>
-            Diet{" "}
-            <select name="diet">
-              <option value="nonveg">Non-vegetarian</option>
-              <option value="veg">Vegetarian</option>
-              <option value="jain">Jain</option>
-              <option value="eggetarian">Eggetarian</option>
-            </select>
-          </label>
-          <label>
-            Default budget (₹){" "}
-            <input
-              name="budget"
-              type="number"
-              min={0}
-              defaultValue={500}
-              required
-            />
-          </label>
-          <fieldset>
-            <legend>Exclude listed allergens</legend>
-            <div className="allergens">
-              {allergens.map((tag) => (
-                <label key={tag}>
-                  <input type="checkbox" name="allergen" value={tag} />
-                  {tag.replaceAll("_", " ")}
-                </label>
-              ))}
+            <div className="profile-avatar" aria-hidden="true">
+              {profile.city.slice(0, 1).toUpperCase()}
             </div>
-          </fieldset>
-          {notice && <p role="alert">{notice}</p>}
-          <button type="submit" disabled={busy}>
-            {busy ? "Saving…" : "Start chatting"}
+            <div className="profile-meta">
+              <span className="profile-title">{profile.city}</span>
+              <span className="profile-sub">
+                {dietLabel(profile.diet)} · ₹{profile.budget}
+                {profile.allergens.length > 0
+                  ? ` · ${profile.allergens.length} excl.`
+                  : ""}
+              </span>
+            </div>
+            <SlidersIcon size={14} className="profile-edit-icon" />
           </button>
-        </form>
-      ) : (
+
+          <button
+            type="button"
+            className="sidebar-signout-btn"
+            onClick={handleSignOut}
+          >
+            <LogOutIcon size={14} />
+            <span>Sign out</span>
+          </button>
+        </div>
+      </aside>
+
+      <div className="main-pane">
+        <header className="floating-topbar">
+          <div className="topbar-left">
+            {!sidebarOpen && (
+              <>
+                <button
+                  type="button"
+                  className="brand-icon-btn"
+                  aria-label="Twiggy Genie new chat"
+                  title="New chat"
+                  onClick={startNewChat}
+                >
+                  <GenieMark size={22} />
+                </button>
+                <div className="floating-pill-nav" role="toolbar" aria-label="Chat controls">
+                  <button
+                    type="button"
+                    className="pill-nav-btn"
+                    aria-label="Toggle chat sidebar"
+                    title="Sidebar"
+                    onClick={() => setSidebarOpen(true)}
+                  >
+                    <SidebarIcon size={16} />
+                  </button>
+                  <button
+                    type="button"
+                    className="pill-nav-btn"
+                    aria-label="Search chats (Ctrl+K)"
+                    title="Search (⌘K)"
+                    onClick={() => setSearchOpen(true)}
+                  >
+                    <SearchIcon size={15} />
+                  </button>
+                  <button
+                    type="button"
+                    className="pill-nav-btn"
+                    aria-label="New chat"
+                    title="New chat"
+                    onClick={startNewChat}
+                  >
+                    <PlusCircleIcon size={16} />
+                  </button>
+                </div>
+              </>
+            )}
+          </div>
+
+          {activeSession && (
+            <div className="topbar-center" title={activeSession.title}>
+              {activeSession.title}
+            </div>
+          )}
+
+          <div className="topbar-right">
+            <button
+              type="button"
+              className="profile-chip-btn"
+              aria-label="Edit ordering preferences"
+              onClick={() => setShowProfileModal(true)}
+            >
+              <span>{profile.city}</span>
+              <span className="dot-sep" aria-hidden="true">
+                ·
+              </span>
+              <span>{dietLabel(profile.diet)}</span>
+            </button>
+            <button
+              type="button"
+              className="icon-pill-btn"
+              aria-label="Sign out"
+              title="Sign out"
+              onClick={handleSignOut}
+            >
+              <LogOutIcon size={15} />
+            </button>
+          </div>
+        </header>
+
         <Conversation
           key={conversationId}
-          conversationId={conversationId}
           token={token}
+          conversationId={conversationId}
+          initialMessages={activeMessages}
+          onPersist={persistMessages}
+          focusSignal={focusSignal}
         />
+      </div>
+
+      {showProfileModal && (
+        <ProfileForm
+          token={token}
+          initialProfile={profile}
+          mode="edit"
+          onSaved={(saved) => {
+            setProfile(saved);
+            setShowProfileModal(false);
+          }}
+          onCancel={() => setShowProfileModal(false)}
+        />
+      )}
+
+      {searchOpen && (
+        <div
+          className="modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Search chats"
+          onClick={(event) => {
+            if (event.target === event.currentTarget) setSearchOpen(false);
+          }}
+        >
+          <div className="palette-card">
+            <div className="palette-input-row">
+              <SearchIcon size={16} className="palette-icon" />
+              <input
+                ref={searchInputRef}
+                type="text"
+                value={searchQuery}
+                onChange={(event) => setSearchQuery(event.target.value)}
+                placeholder="Search session chats…"
+                aria-label="Search session chats"
+              />
+              <button
+                type="button"
+                className="icon-ghost-btn"
+                aria-label="Close search"
+                onClick={() => setSearchOpen(false)}
+              >
+                <CloseIcon size={15} />
+              </button>
+            </div>
+            <div className="palette-results">
+              <button
+                type="button"
+                className="palette-item"
+                onClick={startNewChat}
+              >
+                <PlusIcon size={14} />
+                <span>Start a new chat</span>
+              </button>
+              {filteredSessions.map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  className="palette-item"
+                  onClick={() => {
+                    setConversationId(item.id);
+                    setSearchOpen(false);
+                    setSearchQuery("");
+                  }}
+                >
+                  <MessageIcon size={14} />
+                  <span>{item.title}</span>
+                </button>
+              ))}
+              {sessions.length > 0 && filteredSessions.length === 0 && (
+                <p className="palette-empty">No matching chats.</p>
+              )}
+            </div>
+          </div>
+        </div>
       )}
     </main>
   );
