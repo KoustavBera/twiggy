@@ -3,18 +3,23 @@ import { parseEnv } from "node:util";
 import { openDatabase } from "./client";
 
 export function migrationDatabase() {
-  const { DIRECT_URL, NEXT_PUBLIC_SUPABASE_URL } = parseEnv(
-    readFileSync(".env", "utf8"),
-  );
+  const env = parseEnv(readFileSync(".env", "utf8"));
+  return openDatabase(verifiedDatabaseUrl(env, "DIRECT_URL"));
+}
+
+export function verifiedDatabaseUrl(
+  env: Record<string, string | undefined>,
+  key: "DATABASE_URL" | "DIRECT_URL",
+) {
   const project = /^([a-z0-9]+)\.supabase\.co$/.exec(
-    URL.parse(NEXT_PUBLIC_SUPABASE_URL ?? "")?.hostname ?? "",
+    URL.parse(env.NEXT_PUBLIC_SUPABASE_URL ?? "")?.hostname ?? "",
   )?.[1];
-  const database = URL.parse(DIRECT_URL ?? "");
+  const database = URL.parse(env[key] ?? "");
   const directHost = `db.${project}.supabase.co`;
   const poolerMatches =
     database?.hostname.endsWith(".pooler.supabase.com") &&
     database.username === `postgres.${project}` &&
-    database.port !== "6543";
+    (key === "DATABASE_URL" || database.port !== "6543");
   if (
     !project ||
     !database ||
@@ -22,8 +27,8 @@ export function migrationDatabase() {
     (database.hostname !== directHost && !poolerMatches)
   ) {
     throw new Error(
-      "Check that DIRECT_URL targets the configured Supabase project",
+      `Check that ${key} targets the configured Supabase project`,
     );
   }
-  return openDatabase(database.href);
+  return database.href;
 }

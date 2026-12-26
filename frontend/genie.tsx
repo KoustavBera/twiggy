@@ -17,9 +17,10 @@ const allergens = [
 ];
 const transport = new DefaultChatTransport({
   api: "/api/chat",
-  prepareSendMessagesRequest: ({ messages }) => ({
+  prepareSendMessagesRequest: ({ messages, body }) => ({
     body: {
-      messages: messages.slice(-24).map(({ role, parts }) => ({
+      conversationId: body?.conversationId,
+      messages: messages.slice(-1).map(({ role, parts }) => ({
         role,
         parts: parts.flatMap((part) =>
           part.type === "text" ? [{ type: "text", text: part.text }] : [],
@@ -29,7 +30,13 @@ const transport = new DefaultChatTransport({
   }),
 });
 
-function Conversation({ token }: { token: string }) {
+function Conversation({
+  token,
+  conversationId,
+}: {
+  token: string;
+  conversationId: string;
+}) {
   const [draft, setDraft] = useState("");
   const { messages, sendMessage, status, stop, error } = useChat({ transport });
   const busy = status === "submitted" || status === "streaming";
@@ -41,7 +48,10 @@ function Conversation({ token }: { token: string }) {
     setDraft("");
     void sendMessage(
       { text },
-      { headers: { Authorization: `Bearer ${token}` } },
+      {
+        headers: { Authorization: `Bearer ${token}` },
+        body: { conversationId },
+      },
     ).catch(() => undefined);
   }
 
@@ -137,6 +147,7 @@ function Conversation({ token }: { token: string }) {
 
 export function Genie() {
   const [token, setToken] = useState<string | null>(null);
+  const [conversationId, setConversationId] = useState("");
   const [needsProfile, setNeedsProfile] = useState(false);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
@@ -168,6 +179,7 @@ export function Genie() {
       if (!profile.ok)
         throw new Error("Could not load your ordering profile. Try again.");
       setNeedsProfile(!(await profile.json()).profile);
+      setConversationId(crypto.randomUUID());
       setToken(bearer);
     } catch (error) {
       setNotice(
@@ -219,11 +231,20 @@ export function Genie() {
           <h1>Twiggy Genie</h1>
           <p>Find a dish or explore a menu.</p>
         </div>
+        {token && !needsProfile && (
+          <button
+            className="quiet"
+            onClick={() => setConversationId(crypto.randomUUID())}
+          >
+            New chat
+          </button>
+        )}
         {token && (
           <button
             className="quiet"
             onClick={() => {
               setToken(null);
+              setConversationId("");
               setNotice("");
             }}
           >
@@ -299,7 +320,11 @@ export function Genie() {
           </button>
         </form>
       ) : (
-        <Conversation token={token} />
+        <Conversation
+          key={conversationId}
+          conversationId={conversationId}
+          token={token}
+        />
       )}
     </main>
   );

@@ -75,6 +75,8 @@ These are evaluation expectations only. Keep fixture text, expected filters and 
 
 Run from the root with a seeded, verified Twiggy target. The existing runner provisions and removes temporary eval users. The recommendation command first checks authenticated search and menu directly. Keep that ordering when extending the runner. Use the same build for both endpoints.
 
+Run `npm run db:setup-genie` once per configured Supabase project before starting Phase 2. It checks both database URLs against the configured Auth project, verifies the seeded catalogue, initializes the LangGraph tables in `twiggy_private` and restricts browser-role access. Use the session or direct connection in `DIRECT_URL` for setup. Normal turns use `DATABASE_URL`.
+
 ```sh
 # Terminal 1
 make build

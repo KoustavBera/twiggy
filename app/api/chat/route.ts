@@ -7,7 +7,9 @@ import {
   resolveGenieMcpUrl,
   toGenieMessages,
 } from "../../../backend/genie/chat-input";
-import { decideGenieTurn, runGenieTurn } from "../../../backend/genie/graph";
+import { decideGenieTurn } from "../../../backend/genie/graph";
+import { genieThreadId } from "../../../backend/genie/checkpoints";
+import { runGenieThread } from "../../../backend/genie/thread-runner";
 import { connectGenieMcp, genieToolSchemas } from "../../../backend/genie/mcp";
 
 export const runtime = "nodejs";
@@ -63,7 +65,8 @@ export async function POST(request: Request) {
     const model = createGroq({ apiKey })(
       process.env.MODEL_NAME?.trim() || "openai/gpt-oss-120b",
     );
-    const messages = toGenieMessages(input.data.messages);
+    const messages = toGenieMessages(input.data.messages).slice(-1);
+    const threadId = genieThreadId(identity.userId, input.data.conversationId);
     const stream = createUIMessageStream({
       async execute({ writer }) {
         const toolCallId = crypto.randomUUID();
@@ -73,11 +76,12 @@ export async function POST(request: Request) {
         let text: string;
         let finishReason: "stop" | "error" = "stop";
         try {
-          const turn = await runGenieTurn(
+          const turn = await runGenieThread(
+            threadId,
             messages,
             {
-              decide: (history, abortSignal) =>
-                decideGenieTurn(model, history, abortSignal),
+              decide: (latest, abortSignal, thread) =>
+                decideGenieTurn(model, latest, abortSignal, thread),
               tools: {
                 search_restaurants: async (args, abortSignal) =>
                   tools.search_restaurants.execute(args, {

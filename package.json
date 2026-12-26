@@ -23,18 +23,21 @@
     "check:search-routing": "bash scripts/check-search.sh routing",
     "check:search-fallback": "bash scripts/check-search.sh fallback",
     "check:menu": "bash scripts/check-search.sh menu",
-    "check:genie": "node --import tsx scripts/genie-smoke.ts"
+    "check:genie": "node --import tsx scripts/genie-smoke.ts",
+    "db:setup-genie": "node --import tsx scripts/genie-checkpoints.ts"
   },
   "dependencies": {
     "@ai-sdk/groq": "^3.0.86",
     "@ai-sdk/mcp": "^1.0.110",
     "@ai-sdk/react": "^3.0.356",
     "@langchain/langgraph": "^1.8.2",
+    "@langchain/langgraph-checkpoint-postgres": "^1.2.0",
     "@modelcontextprotocol/sdk": "^1",
     "@supabase/supabase-js": "^2",
     "ai": "^6.0.353",
     "drizzle-orm": "^0.45",
     "next": "^16",
+    "pg": "^8.23.1",
     "postgres": "^3",
     "react": "^19.2",
     "react-dom": "^19.2",
@@ -42,6 +45,7 @@
   },
   "devDependencies": {
     "@types/node": "^22",
+    "@types/pg": "^8.23.1",
     "@types/react": "^19",
     "@types/react-dom": "^19",
     "eslint": "^9",

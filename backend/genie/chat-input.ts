@@ -11,6 +11,7 @@ const historyMessage = z.object({
 
 export const genieChatSchema = z
   .strictObject({
+    conversationId: z.uuid().transform((id) => id.toLowerCase()),
     messages: z.array(historyMessage).min(1).max(24),
   })
   .refine(({ messages }) => {

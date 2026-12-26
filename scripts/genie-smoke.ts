@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import { menuResultsSchema } from "../backend/contracts/menu";
 import assert from "node:assert/strict";
@@ -14,8 +15,15 @@ import { resolveGenieMcpUrl } from "../backend/genie/chat-input";
 import { connectGenieMcp, genieToolSchemas } from "../backend/genie/mcp";
 
 import conversations from "../evals/datasets/recommendations.json";
+import {
+  openGenieCheckpointer,
+  genieThreadId,
+} from "../backend/genie/checkpoints";
+import { verifiedDatabaseUrl } from "../backend/db/migration-target";
 import type { SearchArguments } from "../backend/contracts/search";
 const recommendations = process.argv.includes("--recommendations");
+const turnIntervalMs = Number(process.env.GENIE_SMOKE_INTERVAL_MS ?? 42000);
+assert.ok(Number.isSafeInteger(turnIntervalMs) && turnIntervalMs >= 0);
 const mcpUrl = resolveGenieMcpUrl({
   GENIE_MCP_URL:
     process.env.GENIE_MCP_URL ?? "https://twiggy-iota-nine.vercel.app/mcp",
@@ -50,16 +58,15 @@ function jsonPost(url: string | URL, body: object, token?: string) {
   });
 }
 
-type History = { role: string; parts: { type: string; text: string }[] }[];
 async function chat(
   token: string,
   prompt: string,
-  history: History = [],
+  conversationId: string,
   expectToolError = false,
 ) {
-  history.push({ role: "user", parts: [{ type: "text", text: prompt }] });
+  const messages = [{ role: "user", parts: [{ type: "text", text: prompt }] }];
   const start = performance.now();
-  const response = await jsonPost(chatUrl, { messages: history }, token);
+  const response = await jsonPost(chatUrl, { conversationId, messages }, token);
   assert.equal(response.status, 200);
   assert.match(
     response.headers.get("content-type") ?? "",
@@ -113,7 +120,6 @@ async function chat(
     assert.equal(failedTools[0].toolCallId, calls[0]?.toolCallId);
   }
   assert.ok(deltas.length > 0);
-  history.push({ role: "assistant", parts: [{ type: "text", text }] });
   return { events, text, calls, outputs };
 }
 
@@ -126,18 +132,32 @@ async function run() {
       auth: { persistSession: false, autoRefreshToken: false },
     },
   );
-  stage = "eval profile provisioning";
-  const provision = await jsonPost(new URL("/api/eval/token", mcpUrl), {
-    city: "Bengaluru",
-    diet: recommendations ? "nonveg" : "veg",
-    allergens: recommendations ? [] : ["peanut"],
-    budget: 500,
-  });
-  assert.equal(provision.status, 200);
-  const { token } = evalTokenResponseSchema.parse(await provision.json());
-  const { data } = await auth.getUser(token);
-  assert.ok(data.user?.app_metadata.twiggy_eval);
-  const userId = data.user.id;
+  const users = new Map<string, Set<string>>();
+  const loopback = ["localhost", "127.0.0.1", "[::1]"].includes(
+    chatUrl.hostname,
+  );
+  const provisionUser = async () => {
+    stage = "eval profile provisioning";
+    const provision = await jsonPost(new URL("/api/eval/token", mcpUrl), {
+      city: "Bengaluru",
+      diet: recommendations ? "nonveg" : "veg",
+      allergens: recommendations ? [] : ["peanut"],
+      budget: 500,
+    });
+    assert.equal(provision.status, 200);
+    const { token } = evalTokenResponseSchema.parse(await provision.json());
+    const { data } = await auth.getUser(token);
+    assert.ok(data.user?.app_metadata.twiggy_eval);
+    const userId = data.user.id;
+    users.set(userId, new Set());
+    return { token, userId };
+  };
+  const { token, userId } = await provisionUser();
+  const newThread = () => {
+    const id = randomUUID();
+    users.get(userId)!.add(id);
+    return id;
+  };
 
   try {
     stage = "MCP discovery";
@@ -259,22 +279,33 @@ async function run() {
     if (recommendations) {
       let failures = 0;
       let nextTurn = 0;
+      const counts = { initial: 0, refinement: 0, acknowledgment: 0 };
+      async function pacedChat(
+        bearer: string,
+        prompt: string,
+        conversationId: string,
+      ) {
+        await delay(Math.max(0, nextTurn - Date.now()));
+        nextTurn = Date.now() + turnIntervalMs;
+        return chat(bearer, prompt, conversationId);
+      }
+      let resumedId = "";
       for (const [index, conversation] of conversations.entries()) {
-        const history: History = [];
+        const id = newThread();
+        if (index === 0) resumedId = id;
         for (const [turn, pair] of conversation.entries()) {
           const [prompt, expected] = pair as [string, SearchArguments | null];
           stage = "conversation " + (index + 1) + " turn " + (turn + 1);
-          await delay(Math.max(0, nextTurn - Date.now()));
-          nextTurn = Date.now() + 42000;
-          const { events, text } = await chat(token, prompt, history);
-          const calls = events.filter((e) => e.type === "tool-input-available");
-          const search = calls.at(-1);
-          console.log(prompt, search?.input, text.slice(0, 140));
           try {
+            const { events, text, calls } = await pacedChat(token, prompt, id);
+            const search = calls[0];
             if (!expected) {
               assert.equal(calls.length, 0);
+              assert.equal(text, "Got it.");
+              counts.acknowledgment++;
               continue;
             }
+            assert.equal(calls.length, 1);
             assert.equal(search?.toolName, "search_restaurants");
             const args = search.input;
             for (const [key, value] of Object.entries(expected)) {
@@ -313,6 +344,7 @@ async function run() {
               ),
               "grounding",
             );
+            counts[turn === 0 ? "initial" : "refinement"]++;
           } catch (error) {
             failures++;
             console.error(
@@ -323,8 +355,36 @@ async function run() {
           }
         }
       }
+      console.log("Recommendation replay", counts);
+      const other = await provisionUser();
+      for (const probe of [
+        { label: "new thread", bearer: token, id: newThread() },
+        {
+          label: "another user reusing the original ID",
+          bearer: other.token,
+          id: resumedId,
+        },
+      ]) {
+        stage = probe.label;
+        if (probe.bearer === other.token)
+          users.get(other.userId)!.add(probe.id);
+        try {
+          const reply = await pacedChat(probe.bearer, "400", probe.id);
+          assert.equal(reply.calls.length, 0);
+          assert.equal((reply.text.match(/\?/g) ?? []).length, 1);
+          console.log(stage, "passed");
+        } catch (error) {
+          failures++;
+          console.error(
+            stage,
+            "failed",
+            error instanceof Error ? error.message.slice(0, 100) : "check",
+          );
+        }
+      }
+      stage = "Phase 2 smoke summary";
       assert.equal(failures, 0);
-      console.log("Multi-turn recommendations passed");
+      console.log("Multi-turn recommendations and thread isolation passed");
       return;
     }
     let nextTurn = 0;
@@ -337,9 +397,9 @@ async function run() {
     ) {
       stage = label;
       await delay(Math.max(0, nextTurn - Date.now()));
-      nextTurn = Date.now() + 42000;
+      nextTurn = Date.now() + turnIntervalMs;
       try {
-        verify(await chat(token, prompt, [], expectToolError));
+        verify(await chat(token, prompt, newThread(), expectToolError));
         console.log(label, "passed");
       } catch (error) {
         failures.push(label);
@@ -510,8 +570,31 @@ async function run() {
     stage = "Phase 1 smoke summary";
     assert.deepEqual(failures, [], "Phase 1 smoke failures");
   } finally {
-    const { error } = await auth.admin.deleteUser(userId);
-    assert.ok(!error, "Temporary eval user cleanup");
+    try {
+      if (loopback && [...users.values()].some((ids) => ids.size)) {
+        const checkpointUrl = verifiedDatabaseUrl(
+          parseEnv(readFileSync(".env", "utf8")),
+          "DATABASE_URL",
+        );
+        const saver = openGenieCheckpointer(checkpointUrl);
+        try {
+          for (const [id, threads] of users) {
+            for (const thread of threads)
+              await saver.deleteThread(genieThreadId(id, thread));
+          }
+        } finally {
+          await saver.end();
+        }
+      }
+    } finally {
+      const results = await Promise.all(
+        [...users.keys()].map((id) => auth.admin.deleteUser(id)),
+      );
+      assert.ok(
+        results.every(({ error }) => !error),
+        "Temporary eval user cleanup",
+      );
+    }
   }
 }
 

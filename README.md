@@ -144,6 +144,7 @@ Open the local app on port 3101 and sign in with a verified Twiggy account. User
 Use the configured Twiggy Supabase project with a seeded catalogue and Groq access. Run both endpoints from the same build. In one terminal run
 
 ```sh
+npm run db:setup-genie
 make build
 GENIE_MCP_URL=http://127.0.0.1:3101/mcp RETRIEVAL_MODE=sql npm start -- --hostname 127.0.0.1 --port 3101
 ```
@@ -154,4 +155,4 @@ In another terminal run
 GENIE_MCP_URL=http://127.0.0.1:3101/mcp npm run check:genie -- --recommendations
 ```
 
-The live check provisions one temporary Bengaluru eval identity and removes it in cleanup. It checks direct MCP search and menu results first, then replays three independent text histories with actual streamed assistant replies. Turn starts are spaced at least 42 seconds apart for the provider quota. This delay applies only to the test. Allow about eight minutes. A missing fresh search fails the check even if an earlier recommendation appears correct. See [the roadmap](docs/roadmap.md) for current failures.
+The live check provisions temporary Bengaluru eval identities and removes them in cleanup. It checks direct MCP first, then runs three independent conversations and checks that a new thread starts clean and that another user cannot read a thread by reusing its UUID. The replay sends only the latest message and UUID on each request. Turn starts are spaced at least 42 seconds apart for the provider quota. Allow about nine minutes. See [the roadmap](docs/roadmap.md) for actual results.

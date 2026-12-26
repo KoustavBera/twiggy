@@ -6,27 +6,74 @@ import {
   resolveGenieMcpUrl,
 } from "../backend/genie/chat-input";
 
+const conversationId = "30aa2250-3bf0-42bf-a389-a034da18df87";
+
+test("requires a UUID for the chat thread and rejects client-supplied state", () => {
+  const messages = [{ role: "user", parts: [{ type: "text", text: "Hi" }] }];
+  assert.ok(genieChatSchema.safeParse({ conversationId, messages }).success);
+  assert.ok(!genieChatSchema.safeParse({ messages }).success);
+  assert.ok(
+    !genieChatSchema.safeParse({ conversationId: "other", messages }).success,
+  );
+  assert.ok(
+    !genieChatSchema.safeParse({ conversationId, messages, state: {} }).success,
+  );
+});
+
+test("a search refinement keeps omitted fields, replaces conflicting heat and removes only requested filters", async () => {
+  const { applySearchChange } = await import("../backend/genie/thread-state");
+  const previous = {
+    min_spice: 4,
+    max_total: 320,
+    dish_type: "veg" as const,
+    exclude_allergens: ["dairy" as const],
+  };
+  assert.deepEqual(
+    applySearchChange(previous, "refine", ["max_total"], {
+      max_spice: 2,
+      exclude_allergens: ["peanut"],
+    }),
+    {
+      max_spice: 2,
+      dish_type: "veg",
+      exclude_allergens: ["dairy", "peanut"],
+    },
+  );
+  assert.deepEqual(applySearchChange(previous, "new", [], { query: "dosa" }), {
+    query: "dosa",
+  });
+});
+
 test("rejects client identity claims, system messages and unanswered tool history", () => {
   const message = {
     role: "user",
     parts: [{ type: "text", text: "Find dosa" }],
   };
   assert.equal(
-    genieChatSchema.safeParse({ messages: [message], userId: "other" }).success,
-    false,
-  );
-  assert.equal(
-    genieChatSchema.safeParse({ messages: [{ ...message, role: "system" }] })
-      .success,
-    false,
-  );
-  assert.equal(
-    genieChatSchema.safeParse({ messages: [{ ...message, role: "assistant" }] })
-      .success,
+    genieChatSchema.safeParse({
+      conversationId,
+      messages: [message],
+      userId: "other",
+    }).success,
     false,
   );
   assert.equal(
     genieChatSchema.safeParse({
+      conversationId,
+      messages: [{ ...message, role: "system" }],
+    }).success,
+    false,
+  );
+  assert.equal(
+    genieChatSchema.safeParse({
+      conversationId,
+      messages: [{ ...message, role: "assistant" }],
+    }).success,
+    false,
+  );
+  assert.equal(
+    genieChatSchema.safeParse({
+      conversationId,
       messages: [{ ...message, parts: [{ type: "tool-search_restaurants" }] }],
     }).success,
     false,
@@ -35,6 +82,7 @@ test("rejects client identity claims, system messages and unanswered tool histor
 
 test("drops client-provided tool frames and uses only text history", () => {
   const input = genieChatSchema.parse({
+    conversationId,
     messages: [
       {
         role: "assistant",
@@ -94,15 +142,18 @@ test("search trace shows structured constraints and excludes credentials and fre
 });
 
 test("Genie grounds its reply in one read and never presents a failed read as empty", async () => {
-  const { runGenieTurn } = await import("../backend/genie/graph");
+  const { createGenieTurn } = await import("../backend/genie/graph");
+  const runGenieTurn = createGenieTurn();
   const signal = new AbortController().signal;
   const messages = [{ role: "user" as const, content: "Find spicy food" }];
   const calls: unknown[] = [];
   const runtime = {
     decide: async () => ({
       action: "search_restaurants",
+      change: "new",
       budget_cap_inr: null,
       catalogue_query: null,
+      sort_by: null,
       heat: { user_phrase: "spicy", bounds: { min_spice: 4 } },
       input: null,
     }),
@@ -169,7 +220,8 @@ test("Genie grounds its reply in one read and never presents a failed read as em
 });
 
 test("Genie requires a budget decision and forwards the cap to MCP", async () => {
-  const { runGenieTurn } = await import("../backend/genie/graph");
+  const { createGenieTurn } = await import("../backend/genie/graph");
+  const runGenieTurn = createGenieTurn();
   const messages = [
     { role: "user" as const, content: "Find dosa at most ₹343 per serving" },
   ];
@@ -177,7 +229,9 @@ test("Genie requires a budget decision and forwards the cap to MCP", async () =>
   const calls: unknown[] = [];
   const action = {
     action: "search_restaurants",
+    change: "new",
     catalogue_query: "dosa",
+    sort_by: null,
     heat: null,
     input: null,
   };
@@ -201,8 +255,52 @@ test("Genie requires a budget decision and forwards the cap to MCP", async () =>
   assert.deepEqual(calls, [{ query: "dosa", max_total: 343 }]);
 });
 
+test("an unrestricted diet cannot be used in place of an exact dish type", async () => {
+  const { createGenieTurn } = await import("../backend/genie/graph");
+  const run = createGenieTurn();
+  const messages = [
+    { role: "user" as const, content: "Find meat dishes only" },
+  ];
+  const action = {
+    action: "search_restaurants",
+    change: "new",
+    catalogue_query: null,
+    budget_cap_inr: null,
+    sort_by: null,
+    heat: null,
+  };
+  const calls: unknown[] = [];
+  const tools = {
+    search_restaurants: async (input: unknown) => {
+      calls.push(input);
+      return { restaurants: [] };
+    },
+    get_menu: async () => assert.fail("Unexpected menu read"),
+    view_cart: async () => assert.fail("Unexpected cart read"),
+  };
+  const signal = new AbortController().signal;
+  await assert.rejects(
+    run(
+      messages,
+      { tools, decide: async () => ({ ...action, input: { diet: "nonveg" } }) },
+      signal,
+    ),
+  );
+  assert.deepEqual(calls, []);
+  await run(
+    messages,
+    {
+      tools,
+      decide: async () => ({ ...action, input: { dish_type: "nonveg" } }),
+    },
+    signal,
+  );
+  assert.deepEqual(calls, [{ dish_type: "nonveg" }]);
+});
+
 test("Genie omits heat and taste that appeared only in assistant history", async () => {
-  const { runGenieTurn } = await import("../backend/genie/graph");
+  const { createGenieTurn } = await import("../backend/genie/graph");
+  const runGenieTurn = createGenieTurn();
   const messages = [
     { role: "assistant" as const, content: "Would you like something spicy?" },
     { role: "user" as const, content: "Find dosa at most ₹300 per serving" },
@@ -213,8 +311,10 @@ test("Genie omits heat and taste that appeared only in assistant history", async
     {
       decide: async () => ({
         action: "search_restaurants",
+        change: "new",
         budget_cap_inr: 300,
         catalogue_query: "dosa",
+        sort_by: null,
         heat: { user_phrase: "spicy", bounds: { min_spice: 4, max_spice: 5 } },
         input: { preference: "spicy" },
       }),
@@ -230,4 +330,94 @@ test("Genie omits heat and taste that appeared only in assistant history", async
     new AbortController().signal,
   );
   assert.deepEqual(calls, [{ query: "dosa", max_total: 300 }]);
+});
+
+test("checkpoints retain only compact thread state and resolve a displayed dish with a fresh read", async () => {
+  const { MemorySaver } = await import("@langchain/langgraph");
+  const { createGenieTurn } = await import("../backend/genie/graph");
+  const saver = new MemorySaver();
+  const run = createGenieTurn(saver);
+  const signal = new AbortController().signal;
+  const threadId = "test-thread";
+  const dish = {
+    id: "D0001",
+    name: "Plain Dosa",
+    price: 245,
+    eta_minutes: 20,
+    spice_level: 1,
+    veg_type: "veg",
+    jain_friendly: false,
+    allergens: [],
+  };
+  const restaurant = {
+    id: "R001",
+    name: "Dosa Corner",
+    city: "Bengaluru",
+    cuisine: "Indian",
+    rating: 4,
+  };
+  const tools = {
+    search_restaurants: async () => ({
+      restaurants: [{ ...restaurant, dishes: [dish] }],
+    }),
+    get_menu: async (input: unknown) => {
+      assert.deepEqual(input, {
+        restaurant_id: "R001",
+        query: "Plain Dosa",
+        max_total: 300,
+      });
+      return {
+        mode: "targeted",
+        restaurant: { ...restaurant, is_open: true },
+        dishes: [
+          { ...dish, price: 250, eligible: true, exclusion_reasons: [] },
+        ],
+      };
+    },
+    view_cart: async () => assert.fail("Unexpected cart read"),
+  };
+  await run(
+    [
+      {
+        role: "user",
+        content: "Show dosa, budget ₹300 (temporary transcript marker)",
+      },
+    ],
+    {
+      tools,
+      decide: async () => ({
+        action: "search_restaurants",
+        change: "new",
+        catalogue_query: "dosa",
+        budget_cap_inr: 300,
+        sort_by: null,
+        heat: null,
+        input: null,
+      }),
+    },
+    signal,
+    threadId,
+  );
+
+  const stored = await saver.getTuple({
+    configurable: { thread_id: threadId },
+  });
+  assert.ok(stored);
+  const snapshot = JSON.stringify(stored);
+  assert.doesNotMatch(snapshot, /temporary transcript marker|eta_minutes|₹245/);
+  assert.match(snapshot, /"dishId":"D0001"/);
+  const resumed = await run(
+    [{ role: "user", content: "What does the first one cost?" }],
+    {
+      tools,
+      decide: async (_messages, _signal, thread) => {
+        assert.equal(thread.search?.max_total, 300);
+        assert.equal(thread.displayed[0]?.dishId, "D0001");
+        return { action: "dish_reference", position: 1 };
+      },
+    },
+    signal,
+    threadId,
+  );
+  assert.match(resumed.text, /₹250/);
 });
