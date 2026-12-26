@@ -97,9 +97,6 @@ export function QuotaRing({ quota }: { quota: GroqQuota | null }) {
             />
           )}
         </svg>
-        <span className="quota-center-label">
-          {primaryRatio === null ? "–" : Math.round(primaryRatio * 100)}
-        </span>
       </button>
 
       {open && (

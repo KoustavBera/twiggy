@@ -933,22 +933,6 @@ button {
   stroke: var(--danger);
 }
 
-.quota-center-label {
-  position: absolute;
-  inset: 0;
-  display: grid;
-  place-items: center;
-  font-size: 0.52rem;
-  font-weight: 700;
-  letter-spacing: -0.02em;
-  color: var(--text-secondary);
-  pointer-events: none;
-}
-
-.quota-ring-btn.tone-low .quota-center-label {
-  color: var(--danger);
-}
-
 .quota-popover {
   position: absolute;
   right: 0;
