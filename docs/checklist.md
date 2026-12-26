@@ -77,7 +77,7 @@ Completed work and planned checks. See the [roadmap](roadmap.md) for acceptance 
 - [x] **2.5–2.5a** Verified full and targeted menus, personalized flags for two profiles, closure, invalid and missing IDs, zero matches and the R023 injection case with `npm run check:menu`.
 - [x] **2.5b** Verified scoped targeted menus return only eligible dishes in SQL and hybrid mode.
 - [ ] **2.5b** Once 2.7 adds `add_to_cart`, submit an excluded browse-menu dish directly and verify rejection with no cart change.
-- [ ] **2.6** Verify deployed discovery directly before checking streaming Genie results and clarification.
+- [x] **2.6** Ran `npm run check:genie` against the local production build and deployed MCP. Verified authenticated discovery, a grounded Groq streaming turn and exactly one clarification with no tool calls. Checked mobile sign-in, profile setup, streamed text, tool trace and sign-out in Chrome with synthetic API responses.
 - [ ] **2.7–2.9** Verify cart persistence, preview expiry and standard checkout in both clients. Decline creates no order. Block high-value placement.
 - [ ] **2.10** Save comparable SQL and hybrid reports with the five M6 metrics and separate evidence of vector use and fallback.
 

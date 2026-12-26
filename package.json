@@ -22,11 +22,16 @@
     "index:dishes": "node --import tsx scripts/index-dishes.ts",
     "check:search-routing": "bash scripts/check-search.sh routing",
     "check:search-fallback": "bash scripts/check-search.sh fallback",
-    "check:menu": "bash scripts/check-search.sh menu"
+    "check:menu": "bash scripts/check-search.sh menu",
+    "check:genie": "node --import tsx scripts/genie-smoke.ts"
   },
   "dependencies": {
+    "@ai-sdk/groq": "^3.0.86",
+    "@ai-sdk/mcp": "^1.0.110",
+    "@ai-sdk/react": "^3.0.356",
     "@modelcontextprotocol/sdk": "^1",
     "@supabase/supabase-js": "^2",
+    "ai": "^6.0.353",
     "drizzle-orm": "^0.45",
     "next": "^16",
     "postgres": "^3",

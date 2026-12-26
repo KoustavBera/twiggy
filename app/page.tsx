@@ -1,7 +1,5 @@
+import { Genie } from "../frontend/genie";
+
 export default function Home() {
-  return (
-    <main>
-      <h1>Twiggy Genie</h1>
-    </main>
-  );
+  return <Genie />;
 }

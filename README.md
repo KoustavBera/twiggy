@@ -127,3 +127,14 @@ After migrating and seeding the configured Twiggy Supabase project, install the 
 ```
 
 Run `npm run index:dishes` to encode changed texts offline and persist their vectors to Supabase. Run `npm run index:dishes -- --verify-refresh` immediately afterward to assert full reuse, test one changed dish in a rolled-back transaction and check model-version invalidation. A warm indexing run skips Python inference. The verification probe deliberately encodes one modified text.
+
+
+### Run Genie against deployed MCP
+
+Set `GROQ_API_KEY` in the local environment file. `MODEL_NAME` selects the Groq model and defaults to `openai/gpt-oss-120b`. Set `GENIE_MCP_URL` to the deployed MCP endpoint to override the existing `MCP_BASE_URL`.
+
+```bash
+GENIE_MCP_URL=https://twiggy-iota-nine.vercel.app/mcp PORT=3101 make dev
+```
+
+Open the local app on port 3101 and sign in with a verified Twiggy account. Users without a profile can save a city, diet, budget and allergen exclusions in the chat screen. In a separate terminal, run `npm run check:genie` to check deployed discovery, a grounded streaming search and the standalone clarification. It uses a temporary eval identity and removes it after the run. Use `-- --discover-only` to check only the deployed MCP tools.

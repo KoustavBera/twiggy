@@ -18,6 +18,12 @@ Use one Next.js and TypeScript deployment. Keep the single configurable Groq mod
 
 Preserve the brief's eight tool names, typed input and output requirements, token exchange, original IDs and preview-before-placement behavior. Record organizer-provided fixtures separately from local schema decisions. For each extension, replay old inputs and parse new outputs with the previous consumer. Use optional fields only when compatible. If a strict consumer rejects an addition, retain its original response shape and make the enhancement opt-in. Keep the full menu available when search returns compact results.
 
+## Genie chat
+
+The browser signs in through the existing password endpoint and keeps its bearer in memory for the chat session. A new user can save a city-only ordering profile before chatting. `POST /api/chat` verifies the bearer, connects to the configured Streamable HTTP MCP server with that identity, and only exposes the discovered read tools `search_restaurants`, `get_menu` and `view_cart` with validated contracts. The browser sends text history and displays the AI SDK stream with expandable tool results.
+
+Genie runs a four-step ToolLoopAgent with the server-configured Groq model and the versioned prompt in `prompts/genie-v1.ts`. The prompt requires current tool evidence for recommendations and one clarification when the user provides no actionable preference. Tool discovery and inference use the configured server endpoints. Request input cannot override the provider, identity or MCP target.
+
 ## Ordering profiles
 
 `GET /api/profile` and `PUT /api/profile` require a Supabase bearer token. GET returns `{"profile":null}` before a user saves preferences. PUT replaces the caller's complete profile with `city`, `diet`, `allergens`, `budget` in INR, and `address`. Supply an address as `{"label":"Delivery address","lat":12.97,"lng":77.59}` or use `null` for a city-only profile.
