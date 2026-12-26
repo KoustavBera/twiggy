@@ -800,3 +800,123 @@ test("Genie handles save, rejection, recall, override, refinement skip and outag
   assert.equal(fallback.memoryTrace?.status, "unavailable");
   assert.match(fallback.text, /Pepper Fry/);
 });
+
+test("Option A presentation greets warmly, explains capabilities, diversifies restaurants and omits raw IDs", async () => {
+  const { createGenieTurn } = await import("../backend/genie/graph");
+  const run = createGenieTurn();
+  const signal = new AbortController().signal;
+  const tools = {
+    search_restaurants: async () => ({
+      restaurants: [
+        {
+          id: "R031",
+          name: "Biryani Express 31",
+          city: "Bengaluru",
+          cuisine: "Desserts",
+          rating: 4.7,
+          dishes: [
+            {
+              id: "D0761",
+              name: "Rasmalai (Special)",
+              price: 124,
+              eta_minutes: 34,
+              spice_level: 1,
+              veg_type: "veg",
+              jain_friendly: true,
+              allergens: ["dairy"],
+            },
+            {
+              id: "D0756",
+              name: "Peanut Chikki (Special)",
+              price: 124,
+              eta_minutes: 32,
+              spice_level: 0,
+              veg_type: "veg",
+              jain_friendly: true,
+              allergens: ["peanut"],
+            },
+          ],
+        },
+        {
+          id: "R007",
+          name: "Dosa Junction 7",
+          city: "Bengaluru",
+          cuisine: "Desserts",
+          rating: 3.6,
+          dishes: [
+            {
+              id: "D0151",
+              name: "Rasmalai",
+              price: 148,
+              eta_minutes: 27,
+              spice_level: 0,
+              veg_type: "veg",
+              jain_friendly: true,
+              allergens: ["dairy"],
+            },
+          ],
+        },
+      ],
+    }),
+    get_menu: async () => assert.fail("Unexpected menu read"),
+    view_cart: async () => assert.fail("Unexpected cart read"),
+  };
+
+  // Greeting is friendly, not "Got it."
+  const greeted = await run(
+    [{ role: "user", content: "hi" }],
+    { tools, decide: async () => ({ action: "greet" }) },
+    signal,
+  );
+  assert.match(greeted.text, /Hi! I'm Genie/);
+  assert.doesNotMatch(greeted.text, /^Got it\.$/);
+
+  // Capability clarification explains features and asks one focused question.
+  const capability = await run(
+    [{ role: "user", content: "what u got" }],
+    {
+      tools,
+      decide: async () => ({ action: "clarify", topic: "capability" }),
+    },
+    signal,
+  );
+  assert.match(capability.text, /menus/i);
+  assert.equal((capability.text.match(/\?/g) ?? []).length, 1);
+
+  // Acknowledgment stays "Got it."
+  const ack = await run(
+    [{ role: "user", content: "ok" }],
+    { tools, decide: async () => ({ action: "acknowledge" }) },
+    signal,
+  );
+  assert.equal(ack.text, "Got it.");
+
+  // Diversifies restaurants first, omits raw (R031)/(R007) IDs, improves caveat & closing line.
+  const search = await run(
+    [{ role: "user", content: "dairy product" }],
+    {
+      tools,
+      decide: async () => ({
+        action: "search_restaurants",
+        change: "new",
+        use_memory: false,
+        budget_cap_inr: null,
+        catalogue_query: null,
+        sort_by: null,
+        heat: null,
+        input: { preference: "dairy product" },
+      }),
+    },
+    signal,
+  );
+  assert.doesNotMatch(search.text, /\(R031\)|\(R007\)/);
+  assert.match(search.text, /Rasmalai \(Special\) — Biryani Express 31/);
+  assert.match(search.text, /Rasmalai — Dosa Junction 7/);
+  assert.ok(
+    search.text.indexOf("Dosa Junction 7") <
+      search.text.indexOf("Peanut Chikki"),
+    "Second distinct restaurant should appear before repeating the first",
+  );
+  assert.match(search.text, /nutrition or verified taste tags/);
+  assert.match(search.text, /Want to check one of these menus/);
+});

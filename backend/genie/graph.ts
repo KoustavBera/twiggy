@@ -33,8 +33,10 @@ const questions = {
   restaurant: "Which restaurant would you like to browse?",
   reference: "Which dish or option do you mean?",
   capability:
-    "I can find dishes, show menus or check your cart. What would you like to see?",
+    "I can find dishes, filter by budget, spice, diet, or delivery time, browse restaurant menus, check your cart, and remember soft taste preferences. What are you in the mood for?",
 };
+const greetingReply =
+  "Hi! I'm Genie. Tell me a dish, craving, spice level, or budget and I'll find matching options for you.";
 const saveRejections = {
   profile_restriction:
     "Allergies and dietary rules belong in your ordering profile, not taste memory.",
@@ -141,6 +143,7 @@ const decisionSchema = z.discriminatedUnion("action", [
     action: z.literal("clarify"),
     topic: z.enum(topics),
   }),
+  z.strictObject({ action: z.literal("greet") }),
   z.strictObject({ action: z.literal("acknowledge") }),
 ]);
 
@@ -286,6 +289,52 @@ function formatSavedTaste(taste: TastePreference) {
   return parts.join(" and ");
 }
 
+function diversifyOptions<T extends { restaurant: { id: string } }>(
+  options: T[],
+  limit: number,
+): T[] {
+  const picked: T[] = [];
+  const seenRestaurants = new Set<string>();
+  const overflow: T[] = [];
+  for (const option of options) {
+    if (!seenRestaurants.has(option.restaurant.id)) {
+      seenRestaurants.add(option.restaurant.id);
+      picked.push(option);
+      if (picked.length === limit) return picked;
+    } else {
+      overflow.push(option);
+    }
+  }
+  return [...picked, ...overflow].slice(0, limit);
+}
+
+function describeSearchFilters(
+  filters: Partial<z.output<typeof search_restaurants.inputSchema>>,
+) {
+  const tags: string[] = [];
+  if (filters.sort_by === "eta") tags.push("fastest");
+  if (filters.sort_by === "price") tags.push("lowest-priced");
+  if (filters.min_spice !== undefined && filters.min_spice >= 4) {
+    tags.push("spicy");
+  } else if (filters.max_spice !== undefined && filters.max_spice <= 2) {
+    tags.push("mild");
+  }
+  if (filters.dish_type) {
+    tags.push(filters.dish_type === "nonveg" ? "non-veg" : filters.dish_type);
+  }
+  if (filters.cuisine) tags.push(filters.cuisine);
+  const label = tags.join(" ");
+  const suffix: string[] = [];
+  if (filters.query) suffix.push(`matching "${filters.query}"`);
+  if (filters.max_total !== undefined) {
+    suffix.push(`under ₹${filters.max_total}`);
+  }
+  if (filters.max_eta_minutes !== undefined) {
+    suffix.push(`within ${filters.max_eta_minutes} min`);
+  }
+  return { label, suffix: suffix.join(" ") };
+}
+
 function present(
   { name, output }: ToolResult,
   plan: Plan,
@@ -293,21 +342,34 @@ function present(
 ) {
   if (name === "view_cart") {
     if (!output.items.length)
-      return { text: "Your cart is empty.", displayed: [] };
+      return {
+        text: "Your cart is empty. Want to look for something to order?",
+        displayed: [],
+      };
     const items = output.items.map(
       (item) => `• ${item.quantity} × ${item.name} (₹${item.unit_price} each)`,
     );
     return {
       text: [
-        `Your cart at ${output.restaurant?.name ?? "the restaurant"}`,
+        `Your cart at ${output.restaurant?.name ?? "the restaurant"}:`,
         ...items,
-        `Total ₹${output.total}`,
+        `Total: ₹${output.total}`,
       ].join("\n"),
       displayed: [],
     };
   }
 
-  const options =
+  const options: Array<{
+    dish: {
+      id: string;
+      name: string;
+      price: number;
+      eta_minutes: number;
+      spice_level: number;
+      veg_type: "veg" | "egg" | "nonveg";
+    };
+    restaurant: { id: string; name: string };
+  }> =
     name === "get_menu"
       ? output.dishes
           .filter(
@@ -323,7 +385,7 @@ function present(
         );
   if (!options.length)
     return {
-      text: "I couldn't find any eligible dishes for this request.",
+      text: "I couldn't find any eligible dishes matching those filters right now. Want to loosen one filter or try a different dish?",
       displayed: [],
     };
 
@@ -337,29 +399,61 @@ function present(
     const field = filters.sort_by === "price" ? "price" : "eta_minutes";
     options.sort((a, b) => a.dish[field] - b.dish[field]);
   }
-  const shown = options.slice(0, 3);
+  const shown =
+    name === "search_restaurants"
+      ? diversifyOptions(options, 3)
+      : options.slice(0, 3);
+
+  const countWord = shown.length === 1 ? "option" : "options";
+  let leadIn: string;
+  if (name === "get_menu") {
+    leadIn =
+      shown.length === 1
+        ? `Here is the matching option from ${output.restaurant.name}:`
+        : `Here are ${shown.length} options from ${output.restaurant.name}:`;
+  } else {
+    const { label, suffix } = describeSearchFilters(filters);
+    const noun = label ? `${label} ${countWord}` : countWord;
+    leadIn = suffix
+      ? `Here ${shown.length === 1 ? "is" : "are"} ${shown.length} ${noun} ${suffix}:`
+      : `Here ${shown.length === 1 ? "is" : "are"} ${shown.length} ${noun} for you:`;
+  }
+
   const choices = shown.map(({ dish, restaurant }) => {
     const details = [`₹${dish.price}`, `${dish.eta_minutes} min`];
     if (showHeat) {
       details.push(`heat ${dish.spice_level}/5`);
     }
     if (filters.dish_type) details.push(dish.veg_type);
-    return `• ${dish.name} at ${restaurant.name} (${restaurant.id}) · ${details.join(" · ")}`;
+    return name === "get_menu"
+      ? `• ${dish.name} · ${details.join(" · ")}`
+      : `• ${dish.name} — ${restaurant.name} · ${details.join(" · ")}`;
   });
+
+  const lines = [leadIn, ...choices];
   if (filters.exclude_allergens?.length) {
-    choices.push(
-      "These dishes have none of the excluded allergens listed in the catalogue.",
+    lines.push(
+      "Allergen note: none of these have your excluded allergens listed in the catalogue (not a medical guarantee).",
     );
   }
   if (appliedMemory.length > 0) {
-    choices.push(
-      "Applied your saved taste preference as a soft suggestion.",
+    lines.push("Applied your saved taste preference as a soft suggestion.");
+  }
+  if (filters.preference) {
+    lines.push(
+      "Heads up: the catalogue doesn't list nutrition or verified taste tags, so these are the closest semantic matches available.",
     );
   }
-  if (filters.preference)
-    choices.push("The catalogue doesn't verify the requested taste.");
+  if (name === "search_restaurants") {
+    lines.push(
+      "Want to check one of these menus, or narrow by budget, spice, or delivery time?",
+    );
+  } else if (shown.length > 1) {
+    lines.push("Want to filter this menu by price, spice, or dish type?");
+  }
+
   return {
-    text: choices.join("\n"),
+    text: lines.join("\n"),
     displayed: shown.map(({ dish, restaurant }) => ({
       dishId: dish.id,
       dishName: dish.name,
@@ -405,6 +499,7 @@ export function createGenieTurn(checkpointer?: BaseCheckpointSaver) {
       if (
         !decision ||
         decision.action === "acknowledge" ||
+        decision.action === "greet" ||
         decision.action === "clarify"
       ) {
         return { plan: null, memoryToSave: null };
@@ -536,6 +631,9 @@ export function createGenieTurn(checkpointer?: BaseCheckpointSaver) {
     .addNode("respond", ({ decision, thread = emptyThread }) => {
       if (decision?.action === "save_preference" && decision.reject_reason) {
         return { text: saveRejections[decision.reject_reason] };
+      }
+      if (decision?.action === "greet") {
+        return { text: greetingReply };
       }
       return decision?.action === "clarify"
         ? {
