@@ -20,6 +20,8 @@ A graph makes the execution path observable. The model can still misunderstand a
 
 Phase 2 uses LangGraph's Postgres saver in the existing `twiggy_private` schema. The authenticated user and validated conversation UUID scope the checkpoint key. One turn holds a transaction-scoped advisory lock for that key through the checkpoint write. Only compact thread state uses a tracked channel. Decisions, tool payloads and presentation text are transient. Run `npm run db:setup-genie` on the verified project during setup.
 
+Phase 3 uses hosted Mem0 via server-only `backend/genie/memory.ts` (`mem0ai`) scoped by an opaque SHA-256 `tgm_*` key derived from the authenticated Supabase user ID. Only explicit durable soft tastes (`preferred_spice`, `preference`) are saved with `infer: false` and structured metadata; hard constraints, budgets, and personal data stay out of Mem0. Memory traces stream via `data-memory` and are never checkpointed. Missing keys or timeouts degrade cleanly without blocking search.
+
 ## Boundaries
 
 Do not expose Genie memory or checkpoint state through commerce tools. Never checkpoint request credentials. Preserve [ADR 007](007-recommendation-filters.md) contracts and the existing consent rules. The lifetime of cart constraints across different MCP clients remains a separate Gate 3 decision.

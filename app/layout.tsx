@@ -9,12 +9,28 @@ export const metadata: Metadata = {
 
 export const viewport: Viewport = {
   themeColor: "#15161a",
-  colorScheme: "dark",
 };
+
+const themeBootScript = `
+(function() {
+  try {
+    var saved = localStorage.getItem("genie-theme");
+    var theme = saved === "light" ? "light" : "dark";
+    document.documentElement.dataset.theme = theme;
+    var meta = document.querySelector('meta[name="theme-color"]');
+    if (meta) meta.setAttribute("content", theme === "light" ? "#f5f7fb" : "#15161a");
+  } catch (e) {
+    document.documentElement.dataset.theme = "dark";
+  }
+})();
+`;
 
 export default function RootLayout({ children }: { children: ReactNode }) {
   return (
-    <html lang="en">
+    <html lang="en" data-theme="dark" suppressHydrationWarning>
+      <head>
+        <script dangerouslySetInnerHTML={{ __html: themeBootScript }} />
+      </head>
       <body>{children}</body>
     </html>
   );

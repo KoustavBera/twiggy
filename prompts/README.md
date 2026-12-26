@@ -15,4 +15,4 @@ Rules:
 
 `genie-v4.ts` uses the compact checkpoint to interpret the latest turn. The graph merges changes into the active search and validates displayed references against a fresh MCP read.
 
-`genie-v5.ts` adds opt-in `save_preference` (durable soft tastes only, rejecting profile restrictions, temporary budgets/one-off requests, and personal data) and `use_memory` for new open-ended discovery searches. Memory recall runs only as soft ranking hints with zero second model pass and is skipped on refinements, named searches, menu reads, and cart reads.
+`genie-v5.ts` adds opt-in `save_preference` (durable soft tastes only, rejecting profile restrictions, temporary budgets/one-off requests, and personal data) and `use_memory` for new open-ended discovery searches. Memory recall runs only as soft ranking hints with zero second model pass and is skipped on refinements, named searches, menu reads, and cart reads. It also separates `greet` (greetings), `acknowledge` (confirmations/thanks), and `clarify(capability)` (questions about what Genie can do).
