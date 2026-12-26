@@ -19,9 +19,11 @@ import {
   openGenieCheckpointer,
   genieThreadId,
 } from "../backend/genie/checkpoints";
+import { deleteGenieUserMemories } from "../backend/genie/memory";
 import { verifiedDatabaseUrl } from "../backend/db/migration-target";
 import type { SearchArguments } from "../backend/contracts/search";
 const recommendations = process.argv.includes("--recommendations");
+const memoryMode = process.argv.includes("--memory");
 const turnIntervalMs = Number(process.env.GENIE_SMOKE_INTERVAL_MS ?? 42000);
 assert.ok(Number.isSafeInteger(turnIntervalMs) && turnIntervalMs >= 0);
 const mcpUrl = resolveGenieMcpUrl({
@@ -100,6 +102,9 @@ async function chat(
     (event) => event.type === "tool-output-error",
   );
   const streamErrors = events.filter((event) => event.type === "error");
+  const memoryEvents = events
+    .filter((event) => event.type === "data-memory")
+    .map((event) => event.data);
   const text = deltas.map((event) => event.delta).join("");
   console.log(
     `${stage}: first chunk ${firstChunkMs} ms, total ${Math.round(performance.now() - start)} ms, ${Buffer.byteLength(raw)} bytes`,
@@ -107,6 +112,7 @@ async function chat(
   console.log(
     prompt,
     calls.map(({ toolName, input }) => ({ toolName, input })),
+    memoryEvents.length ? { memory: memoryEvents } : {},
     text.slice(0, 250),
   );
   assert.equal(streamErrors.length, 0, "Genie decision/stream error");
@@ -120,7 +126,7 @@ async function chat(
     assert.equal(failedTools[0].toolCallId, calls[0]?.toolCallId);
   }
   assert.ok(deltas.length > 0);
-  return { events, text, calls, outputs };
+  return { events, text, calls, outputs, memoryEvents };
 }
 
 async function run() {
@@ -275,6 +281,147 @@ async function run() {
     stage = "chat authentication";
     const unauthenticated = await jsonPost(chatUrl, { messages: [] });
     assert.equal(unauthenticated.status, 401);
+
+    if (memoryMode) {
+      let nextTurn = 0;
+      const paced = async (
+        bearer: string,
+        prompt: string,
+        conversationId: string,
+      ) => {
+        await delay(Math.max(0, nextTurn - Date.now()));
+        nextTurn = Date.now() + turnIntervalMs;
+        return chat(bearer, prompt, conversationId);
+      };
+
+      const threadA1 = newThread();
+      stage = "memory save durable taste (User A)";
+      const saveAt = Date.now();
+      const saveRes = await paced(
+        token,
+        "Remember that I usually prefer spicy food.",
+        threadA1,
+      );
+      assert.equal(saveRes.calls.length, 0);
+      assert.equal(saveRes.memoryEvents[0]?.op, "save");
+      assert.equal(saveRes.memoryEvents[0]?.status, "saved");
+      assert.match(saveRes.text, /Saved your taste preference/i);
+
+      stage = "memory reject temporary budget (User A)";
+      const rejectRes = await paced(
+        token,
+        "Remember my budget is ₹250 for today.",
+        threadA1,
+      );
+      assert.equal(rejectRes.calls.length, 0);
+      assert.equal(rejectRes.memoryEvents[0]?.op, "save");
+      assert.equal(rejectRes.memoryEvents[0]?.status, "rejected");
+
+      stage = "memory recall in new thread (User A)";
+      let recalledTurn: Awaited<ReturnType<typeof chat>> | undefined;
+      let recallDelayMs = 0;
+      for (let attempt = 1; attempt <= 3; attempt++) {
+        const t = newThread();
+        const res = await paced(
+          token,
+          "Suggest something I'd usually like.",
+          t,
+        );
+        recallDelayMs = Date.now() - saveAt;
+        recalledTurn = res;
+        if (res.memoryEvents[0]?.applied?.includes("preferred_spice")) {
+          console.log(
+            `Mem0 recall became available on attempt ${attempt} (~${recallDelayMs} ms after save).`,
+          );
+          break;
+        }
+        console.log(
+          `Mem0 recall attempt ${attempt} at ~${recallDelayMs} ms: status=${res.memoryEvents[0]?.status ?? "none"} applied=${JSON.stringify(res.memoryEvents[0]?.applied ?? [])}`,
+        );
+        await delay(3_000);
+      }
+      assert.ok(recalledTurn);
+      assert.equal(recalledTurn.calls.length, 1);
+      assert.equal(recalledTurn.calls[0]?.toolName, "search_restaurants");
+      assert.equal(
+        recalledTurn.calls[0]?.input?.max_total,
+        undefined,
+        "Temporary budget must not reappear across threads",
+      );
+      assert.equal(recalledTurn.memoryEvents[0]?.op, "recall");
+      assert.equal(recalledTurn.memoryEvents[0]?.status, "recalled");
+      assert.ok(
+        recalledTurn.memoryEvents[0]?.applied?.includes("preferred_spice"),
+      );
+      const { restaurants: recalledRestaurants } = searchResultsSchema.parse(
+        recalledTurn.outputs[0]?.output,
+      );
+      assert.ok(
+        recalledRestaurants.some(
+          (r) =>
+            recalledTurn.text.includes(r.name) &&
+            r.dishes.some(
+              (d) =>
+                recalledTurn.text.includes(d.name) &&
+                recalledTurn.text.includes(`₹${d.price}`),
+            ),
+        ),
+        "Recalled suggestion must be grounded in MCP output",
+      );
+
+      stage = "memory contrary instruction wins (User A)";
+      const overrideRes = await paced(
+        token,
+        "Actually give me something mild today, max spice 2.",
+        newThread(),
+      );
+      assert.equal(overrideRes.calls.length, 1);
+      assert.equal(overrideRes.calls[0]?.toolName, "search_restaurants");
+      assert.equal(overrideRes.calls[0]?.input?.max_spice, 2);
+      assert.equal(
+        overrideRes.memoryEvents[0]?.applied?.includes("preferred_spice") ??
+          false,
+        false,
+      );
+      const { restaurants: mildRestaurants } = searchResultsSchema.parse(
+        overrideRes.outputs[0]?.output,
+      );
+      assert.ok(
+        mildRestaurants
+          .flatMap((r) => r.dishes)
+          .every((d) => d.spice_level <= 2),
+      );
+
+      stage = "memory isolation (User B)";
+      const other = await provisionUser();
+      const threadB = randomUUID();
+      users.get(other.userId)!.add(threadB);
+      const otherRes = await paced(
+        other.token,
+        "Suggest something I'd usually like.",
+        threadB,
+      );
+      assert.equal(otherRes.calls.length, 1);
+      assert.equal(otherRes.calls[0]?.toolName, "search_restaurants");
+      assert.equal(
+        otherRes.memoryEvents[0]?.applied?.includes("preferred_spice") ?? false,
+        false,
+        "User B must not recall User A's preference",
+      );
+      assert.notEqual(
+        otherRes.memoryEvents[0]?.status,
+        "recalled",
+        "User B should have no saved memories",
+      );
+
+      stage = "memory outage fallback check";
+      const outageMode = process.argv.includes("--expect-memory-outage");
+      if (outageMode) {
+        assert.equal(otherRes.memoryEvents[0]?.status, "unavailable");
+      }
+      console.log("Phase 3 live Mem0 checks passed.");
+      return;
+    }
 
     if (recommendations) {
       let failures = 0;
@@ -570,12 +717,17 @@ async function run() {
     stage = "Phase 1 smoke summary";
     assert.deepEqual(failures, [], "Phase 1 smoke failures");
   } finally {
+    const rawEnv = parseEnv(readFileSync(".env", "utf8"));
     try {
-      if (loopback && [...users.values()].some((ids) => ids.size)) {
-        const checkpointUrl = verifiedDatabaseUrl(
-          parseEnv(readFileSync(".env", "utf8")),
-          "DATABASE_URL",
+      if (memoryMode && rawEnv.MEM0_API_KEY?.trim()) {
+        await Promise.allSettled(
+          [...users.keys()].map((id) =>
+            deleteGenieUserMemories(id, rawEnv.MEM0_API_KEY),
+          ),
         );
+      }
+      if (loopback && [...users.values()].some((ids) => ids.size)) {
+        const checkpointUrl = verifiedDatabaseUrl(rawEnv, "DATABASE_URL");
         const saver = openGenieCheckpointer(checkpointUrl);
         try {
           for (const [id, threads] of users) {

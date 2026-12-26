@@ -14,3 +14,5 @@ Rules:
 `genie-v3.ts` interprets the turn as one structured decision. The graph validates the decision, executes an MCP read when required and writes the reply from tool data. See [ADR 008](../docs/adr/008-genie-orchestration.md).
 
 `genie-v4.ts` uses the compact checkpoint to interpret the latest turn. The graph merges changes into the active search and validates displayed references against a fresh MCP read.
+
+`genie-v5.ts` adds opt-in `save_preference` (durable soft tastes only, rejecting profile restrictions, temporary budgets/one-off requests, and personal data) and `use_memory` for new open-ended discovery searches. Memory recall runs only as soft ranking hints with zero second model pass and is skipped on refinements, named searches, menu reads, and cart reads.

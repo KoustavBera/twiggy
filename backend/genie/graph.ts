@@ -8,9 +8,17 @@ import {
 } from "@langchain/langgraph";
 import { generateText, Output, type LanguageModel } from "ai";
 import { z } from "zod";
-import { genieInstructions } from "../../prompts/genie-v4";
+import { genieInstructions } from "../../prompts/genie-v5";
 import { genieToolSchemas } from "./mcp";
 import type { toGenieMessages } from "./chat-input";
+import {
+  applyMemoryHints,
+  tastePreferenceSchema,
+  type MemoryRecallResult,
+  type MemorySaveResult,
+  type MemoryTrace,
+  type TastePreference,
+} from "./memory";
 import {
   applySearchChange,
   emptyThread,
@@ -26,6 +34,14 @@ const questions = {
   reference: "Which dish or option do you mean?",
   capability:
     "I can find dishes, show menus or check your cart. What would you like to see?",
+};
+const saveRejections = {
+  profile_restriction:
+    "Allergies and dietary rules belong in your ordering profile, not taste memory.",
+  temporary:
+    "Temporary budgets and one-off requests stay in this chat and aren't saved to taste memory.",
+  personal_data:
+    "I don't save personal details, addresses, or account information to taste memory.",
 };
 
 const budgetCap = search_restaurants.inputSchema.shape.max_total
@@ -71,11 +87,23 @@ const sortBy = search_restaurants.inputSchema.shape.sort_by
     "Use eta for faster delivery, price for cheaper dishes, or null when no ordering is requested. A price ceiling alone does not set the order.",
   );
 
+const saveRejectReason = z.enum([
+  "profile_restriction",
+  "temporary",
+  "personal_data",
+]);
+
 const decisionSchema = z.discriminatedUnion("action", [
   z.strictObject({
     action: z.literal("search_restaurants"),
     change: z.enum(["new", "refine"]),
     remove: z.array(searchField).optional(),
+    use_memory: z
+      .boolean()
+      .optional()
+      .describe(
+        "True only for a new open-ended or personalized discovery request. False for refinements or named lookups.",
+      ),
     budget_cap_inr: budgetCap,
     catalogue_query: catalogueQuery,
     heat,
@@ -104,6 +132,12 @@ const decisionSchema = z.discriminatedUnion("action", [
     position: z.int().min(1).max(3),
   }),
   z.strictObject({
+    action: z.literal("save_preference"),
+    preferred_spice: z.int().min(0).max(5).nullable(),
+    preference: z.string().trim().min(1).max(120).nullable(),
+    reject_reason: saveRejectReason.nullable(),
+  }),
+  z.strictObject({
     action: z.literal("clarify"),
     topic: z.enum(topics),
   }),
@@ -116,6 +150,16 @@ type Tools = {
     input: z.output<(typeof genieToolSchemas)[Name]["inputSchema"]>,
     signal: AbortSignal,
   ) => Promise<unknown>;
+};
+type MemoryPort = {
+  saveTaste: (
+    taste: TastePreference,
+    signal: AbortSignal,
+  ) => Promise<MemorySaveResult>;
+  recallTastes: (
+    query: string,
+    signal: AbortSignal,
+  ) => Promise<MemoryRecallResult>;
 };
 type Decision = z.output<typeof decisionSchema>;
 type ToolResult = {
@@ -131,6 +175,7 @@ type Dependencies = {
     thread: ThreadState,
   ) => Promise<unknown>;
   tools: Tools;
+  memory?: MemoryPort;
   onToolCall?: (name: keyof Tools, input: unknown) => void;
 };
 
@@ -167,6 +212,7 @@ type Plan =
   | {
       name: "search_restaurants";
       input: z.output<typeof search_restaurants.inputSchema>;
+      recallMemory?: boolean;
     }
   | {
       name: "get_menu";
@@ -180,6 +226,8 @@ const state = Annotation.Root({
   start: () => new UntrackedValueChannel<boolean>(),
   decision: () => new UntrackedValueChannel<Decision | null>(),
   plan: () => new UntrackedValueChannel<Plan | null>(),
+  memoryToSave: () => new UntrackedValueChannel<TastePreference | null>(),
+  memoryTrace: () => new UntrackedValueChannel<MemoryTrace | null>(),
   result: () => new UntrackedValueChannel<ToolResult | null>(),
   text: () => new UntrackedValueChannel<string>(),
   failed: () => new UntrackedValueChannel<boolean>(),
@@ -220,7 +268,29 @@ function phraseInUserText(phrase: string, messages: Messages) {
   );
 }
 
-function present({ name, output }: ToolResult, plan: Plan) {
+function latestUserText(messages: Messages) {
+  for (let i = messages.length - 1; i >= 0; i--) {
+    if (messages[i]?.role === "user") return messages[i]!.content;
+  }
+  return "";
+}
+
+function formatSavedTaste(taste: TastePreference) {
+  const parts: string[] = [];
+  if (taste.preferred_spice !== undefined) {
+    parts.push(`spice level around ${taste.preferred_spice}/5`);
+  }
+  if (taste.preference) {
+    parts.push(`"${taste.preference}"`);
+  }
+  return parts.join(" and ");
+}
+
+function present(
+  { name, output }: ToolResult,
+  plan: Plan,
+  memoryTrace?: MemoryTrace | null,
+) {
   if (name === "view_cart") {
     if (!output.items.length)
       return { text: "Your cart is empty.", displayed: [] };
@@ -258,6 +328,7 @@ function present({ name, output }: ToolResult, plan: Plan) {
     };
 
   const filters = plan.name === "view_cart" ? {} : plan.input;
+  const appliedMemory = memoryTrace?.applied ?? [];
   const showHeat =
     filters.min_spice !== undefined ||
     filters.max_spice !== undefined ||
@@ -278,6 +349,11 @@ function present({ name, output }: ToolResult, plan: Plan) {
   if (filters.exclude_allergens?.length) {
     choices.push(
       "These dishes have none of the excluded allergens listed in the catalogue.",
+    );
+  }
+  if (appliedMemory.length > 0) {
+    choices.push(
+      "Applied your saved taste preference as a soft suggestion.",
     );
   }
   if (filters.preference)
@@ -313,6 +389,13 @@ export function createGenieTurn(checkpointer?: BaseCheckpointSaver) {
             delete decision.input?.preference;
           }
         }
+        if (
+          decision.action === "save_preference" &&
+          decision.preference &&
+          !phraseInUserText(decision.preference, messages)
+        ) {
+          decision.preference = null;
+        }
         return { decision };
       } catch {
         return { decision: null, failed: true };
@@ -324,22 +407,61 @@ export function createGenieTurn(checkpointer?: BaseCheckpointSaver) {
         decision.action === "acknowledge" ||
         decision.action === "clarify"
       ) {
-        return { plan: null };
+        return { plan: null, memoryToSave: null };
+      }
+      if (decision.action === "save_preference") {
+        if (decision.reject_reason) {
+          return {
+            plan: null,
+            memoryToSave: null,
+            memoryTrace: {
+              op: "save",
+              status: "rejected",
+              count: 0,
+              applied: [],
+              durationMs: 0,
+            },
+          };
+        }
+        const parsed = tastePreferenceSchema.safeParse({
+          ...(decision.preferred_spice === null
+            ? {}
+            : { preferred_spice: decision.preferred_spice }),
+          ...(decision.preference === null
+            ? {}
+            : { preference: decision.preference }),
+        });
+        if (!parsed.success) {
+          return {
+            decision: { action: "clarify", topic: "food" } as const,
+            plan: null,
+            memoryToSave: null,
+          };
+        }
+        return { plan: null, memoryToSave: parsed.data };
       }
       try {
         let plan: Plan;
         switch (decision.action) {
-          case "search_restaurants":
+          case "search_restaurants": {
+            const input = applySearchChange(
+              thread.search,
+              decision.change,
+              decision.remove ?? [],
+              requestedFilters(decision),
+            );
+            // Skip memory on refinements and exact named searches.
+            const recallMemory =
+              Boolean(decision.use_memory) &&
+              decision.change === "new" &&
+              input.query === undefined;
             plan = {
               name: decision.action,
-              input: applySearchChange(
-                thread.search,
-                decision.change,
-                decision.remove ?? [],
-                requestedFilters(decision),
-              ),
+              input,
+              recallMemory,
             };
             break;
+          }
           case "get_menu":
             plan = {
               name: decision.action,
@@ -352,6 +474,7 @@ export function createGenieTurn(checkpointer?: BaseCheckpointSaver) {
               return {
                 decision: { action: "clarify", topic: "reference" } as const,
                 plan: null,
+                memoryToSave: null,
               };
             const { limit: _limit, ...filters } = thread.search ?? {};
             plan = {
@@ -371,53 +494,116 @@ export function createGenieTurn(checkpointer?: BaseCheckpointSaver) {
               input: view_cart.inputSchema.parse({}),
             };
         }
-        return { plan };
+        return { plan, memoryToSave: null };
       } catch {
-        return { plan: null, failed: true };
+        return { plan: null, memoryToSave: null, failed: true };
       }
     })
-    .addNode("respond", ({ decision, thread = emptyThread }) =>
-      decision?.action === "clarify"
+    .addNode("save_memory", async ({ memoryToSave }, runtime) => {
+      const {
+        dependencies: { memory },
+        signal,
+      } = runtime.context!;
+      if (!memoryToSave) {
+        return {
+          text: "I couldn't save that taste preference right now. Please try again later.",
+        };
+      }
+      if (!memory) {
+        return {
+          memoryTrace: {
+            op: "save",
+            status: "unavailable",
+            count: 0,
+            applied: [],
+            durationMs: 0,
+          },
+          text: "Taste memory is unavailable right now, so I didn't save that preference.",
+        };
+      }
+      const saved = await memory.saveTaste(memoryToSave, signal);
+      if (!saved.ok) {
+        return {
+          memoryTrace: saved.trace,
+          text: "I couldn't save that taste preference right now. Please try again later.",
+        };
+      }
+      return {
+        memoryTrace: saved.trace,
+        text: `Saved your taste preference (${formatSavedTaste(memoryToSave)}) as a soft suggestion for future chats.`,
+      };
+    })
+    .addNode("respond", ({ decision, thread = emptyThread }) => {
+      if (decision?.action === "save_preference" && decision.reject_reason) {
+        return { text: saveRejections[decision.reject_reason] };
+      }
+      return decision?.action === "clarify"
         ? {
             thread: { ...thread, pending: decision.topic },
             text: questions[decision.topic],
           }
-        : { text: "Got it." },
-    )
+        : { text: "Got it." };
+    })
     .addNode("execute", async ({ plan }, runtime) => {
       const {
-        dependencies: { tools, onToolCall },
+        messages,
+        dependencies: { tools, memory, onToolCall },
         signal,
       } = runtime.context!;
       if (!plan) return { failed: true };
       try {
         signal.throwIfAborted();
-        onToolCall?.(plan.name, plan.input);
-        switch (plan.name) {
+        let activePlan = plan;
+        let memoryTrace: MemoryTrace | null = null;
+        if (plan.name === "search_restaurants" && plan.recallMemory && memory) {
+          const recalled = await memory.recallTastes(
+            latestUserText(messages),
+            signal,
+          );
+          if (recalled.ok && recalled.hints.length > 0) {
+            const merged = applyMemoryHints(plan.input, recalled.hints);
+            activePlan = {
+              ...plan,
+              input: search_restaurants.inputSchema.parse(merged.filters),
+            };
+            memoryTrace = { ...recalled.trace, applied: merged.applied };
+          } else {
+            memoryTrace = recalled.trace;
+          }
+          signal.throwIfAborted();
+        }
+        onToolCall?.(activePlan.name, activePlan.input);
+        switch (activePlan.name) {
           case "search_restaurants":
             return {
+              plan: activePlan,
+              memoryTrace,
               result: {
-                name: plan.name,
+                name: activePlan.name,
                 output: search_restaurants.outputSchema.parse(
-                  await tools.search_restaurants(plan.input, signal),
+                  await tools.search_restaurants(activePlan.input, signal),
                 ),
               },
             };
           case "get_menu":
             return {
+              plan: activePlan,
+              memoryTrace,
               result: {
-                name: plan.name,
+                name: activePlan.name,
                 output: get_menu.outputSchema.parse(
-                  await tools.get_menu(plan.input, signal),
+                  await tools.get_menu(activePlan.input, signal),
                 ),
               },
             };
           case "view_cart":
             return {
+              plan: activePlan,
+              memoryTrace,
               result: {
-                name: plan.name,
+                name: activePlan.name,
                 output: view_cart.outputSchema.parse(
-                  await tools.view_cart(plan.input, signal),
+                  await tools.view_cart(activePlan.input, signal),
                 ),
               },
             };
@@ -426,33 +612,44 @@ export function createGenieTurn(checkpointer?: BaseCheckpointSaver) {
         return { failed: true };
       }
     })
-    .addNode("present", ({ result, plan, thread = emptyThread }, runtime) => {
-      if (!plan || !result || runtime.context!.signal.aborted)
-        return { failed: true };
-      const { text, displayed } = present(result, plan);
-      return {
-        text,
-        thread: {
-          search:
-            plan.name === "search_restaurants" ? plan.input : thread.search,
-          displayed: plan.name === "view_cart" ? thread.displayed : displayed,
-          topic:
-            plan.name === "search_restaurants"
-              ? ("search" as const)
-              : plan.name === "get_menu"
-                ? ("menu" as const)
-                : ("cart" as const),
-          pending: null,
-        },
-      };
-    })
+    .addNode(
+      "present",
+      ({ result, plan, memoryTrace, thread = emptyThread }, runtime) => {
+        if (!plan || !result || runtime.context!.signal.aborted)
+          return { failed: true };
+        const { text, displayed } = present(result, plan, memoryTrace);
+        return {
+          text,
+          thread: {
+            search:
+              plan.name === "search_restaurants" ? plan.input : thread.search,
+            displayed: plan.name === "view_cart" ? thread.displayed : displayed,
+            topic:
+              plan.name === "search_restaurants"
+                ? ("search" as const)
+                : plan.name === "get_menu"
+                  ? ("menu" as const)
+                  : ("cart" as const),
+            pending: null,
+          },
+        };
+      },
+    )
     .addEdge(START, "interpret")
     .addEdge("interpret", "apply")
     .addConditionalEdges(
       "apply",
-      ({ failed, plan }) => (failed ? END : plan ? "execute" : "respond"),
-      [END, "execute", "respond"],
+      ({ failed, plan, memoryToSave }) =>
+        failed
+          ? END
+          : memoryToSave
+            ? "save_memory"
+            : plan
+              ? "execute"
+              : "respond",
+      [END, "save_memory", "execute", "respond"],
     )
+    .addEdge("save_memory", END)
     .addEdge("respond", END)
     .addConditionalEdges(
       "execute",
@@ -468,7 +665,7 @@ export function createGenieTurn(checkpointer?: BaseCheckpointSaver) {
     signal: AbortSignal,
     threadId?: string,
   ) => {
-    const { text, result, failed } = await graph.invoke(
+    const { text, result, memoryTrace, failed } = await graph.invoke(
       { start: true },
       {
         context: { messages, dependencies, signal },
@@ -482,6 +679,6 @@ export function createGenieTurn(checkpointer?: BaseCheckpointSaver) {
       },
     );
     if (failed) throw new Error("Genie turn failed");
-    return { text, result };
+    return { text, result, memoryTrace: memoryTrace ?? null };
   };
 }

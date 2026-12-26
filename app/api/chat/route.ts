@@ -9,6 +9,7 @@ import {
 } from "../../../backend/genie/chat-input";
 import { decideGenieTurn } from "../../../backend/genie/graph";
 import { genieThreadId } from "../../../backend/genie/checkpoints";
+import { openGenieMemory } from "../../../backend/genie/memory";
 import { runGenieThread } from "../../../backend/genie/thread-runner";
 import { connectGenieMcp, genieToolSchemas } from "../../../backend/genie/mcp";
 
@@ -65,6 +66,7 @@ export async function POST(request: Request) {
     const model = createGroq({ apiKey })(
       process.env.MODEL_NAME?.trim() || "openai/gpt-oss-120b",
     );
+    const genieMemory = openGenieMemory(process.env.MEM0_API_KEY);
     const messages = toGenieMessages(input.data.messages).slice(-1);
     const threadId = genieThreadId(identity.userId, input.data.conversationId);
     const stream = createUIMessageStream({
@@ -82,6 +84,12 @@ export async function POST(request: Request) {
             {
               decide: (latest, abortSignal, thread) =>
                 decideGenieTurn(model, latest, abortSignal, thread),
+              memory: {
+                saveTaste: (taste, abortSignal) =>
+                  genieMemory.saveTaste(identity.userId, taste, abortSignal),
+                recallTastes: (query, abortSignal) =>
+                  genieMemory.recallTastes(identity.userId, query, abortSignal),
+              },
               tools: {
                 search_restaurants: async (args, abortSignal) =>
                   tools.search_restaurants.execute(args, {
@@ -119,6 +127,12 @@ export async function POST(request: Request) {
               type: "tool-output-available",
               toolCallId,
               output: turn.result.output,
+            });
+          }
+          if (turn.memoryTrace) {
+            writer.write({
+              type: "data-memory",
+              data: turn.memoryTrace,
             });
           }
           text = turn.text;
