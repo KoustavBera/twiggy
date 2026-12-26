@@ -1,7 +1,8 @@
 import { createHash } from "node:crypto";
 import { and, eq, isNull, sql } from "drizzle-orm";
 import { openDatabase } from "./client";
-import { profilePersistenceChecks, type OrderingProfile } from "./schema";
+import type { OrderingProfile } from "../contracts/profile";
+import { profilePersistenceChecks } from "./schema";
 
 export function hashProbeCredential(credential: string) {
   return createHash("sha256").update(credential).digest("hex");

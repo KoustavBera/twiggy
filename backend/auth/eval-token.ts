@@ -1,7 +1,8 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import { emptyCart, evalTokenResponseSchema } from "../contracts/gate1";
 import { openDatabase } from "../db/client";
-import { carts, profiles, type OrderingProfile } from "../db/schema";
+import { carts, profiles } from "../db/schema";
+import type { OrderingProfile } from "../contracts/profile";
 import { supabaseAdmin, supabaseAuth } from "./supabase";
 
 export async function issueEvalToken(profile: OrderingProfile) {

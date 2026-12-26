@@ -76,6 +76,24 @@ async function run() {
     }
   }
 
+  const profileRequest = (token?: string, body?: object) =>
+    fetch(new URL("/api/profile", endpoint), {
+      method: body ? "PUT" : "GET",
+      headers: {
+        "Content-Type": "application/json",
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+      body: body ? JSON.stringify(body) : undefined,
+      redirect: "error",
+      signal: AbortSignal.timeout(30_000),
+    });
+
+  const checkProfile = async (token: string, expected: object | null) => {
+    const response = await profileRequest(token);
+    rejectStatus(response, 200, "load commerce profile");
+    assert.deepEqual(await response.json(), { profile: expected });
+  };
+
   const checkMcp = async (token: string) => {
     const response = await post("/mcp", initialize, token);
     rejectStatus(response, 200, "authenticated MCP initialization");
@@ -87,6 +105,7 @@ async function run() {
   };
 
   try {
+    rejectStatus(await profileRequest(), 401, "unauthenticated profile");
     rejectStatus(await post("/mcp", initialize), 401, "missing bearer");
     rejectStatus(
       await post("/mcp", initialize, "malformed"),
@@ -124,6 +143,7 @@ async function run() {
         profile,
         "stored profile matches submitted preferences",
       );
+      await checkProfile(token, { ...profile, address: null });
       await checkMcp(token);
       if (i === 0) {
         const [header, payload, signature] = token.split(".");
@@ -253,6 +273,38 @@ async function run() {
     assert.ok(
       actual.data.user?.id === data.user.id,
       "normal login identity matches",
+    );
+    await checkProfile(token, null);
+    const profile = {
+      ...fixtures.evalToken.request,
+      address: { label: "Synthetic delivery address", lat: 12.97, lng: 77.59 },
+    };
+    rejectStatus(
+      await profileRequest(token, { ...profile, user_id: testUsers[0] }),
+      400,
+      "foreign profile owner",
+    );
+    rejectStatus(
+      await profileRequest(token, profile),
+      200,
+      "save login profile",
+    );
+    const relogin = await post("/api/auth/login", { email, password });
+    rejectStatus(relogin, 200, "profile owner relogin");
+    const fresh = evalTokenResponseSchema.parse(await relogin.json());
+    await checkProfile(fresh.token, profile);
+    rejectStatus(
+      await profileRequest(evalTokens[0], profile),
+      200,
+      "save eval delivery address",
+    );
+    await checkProfile(evalTokens[0], profile);
+    await checkProfile(evalTokens[1], {
+      ...fixtures.evalToken.request,
+      address: null,
+    });
+    console.log(
+      "Verified profile persistence after login and owner-scoped reads and writes for login and eval users.",
     );
     await checkMcp(token);
     console.log(
