@@ -1,6 +1,6 @@
 # Twiggy v1 architecture
 
-The eight MCP tool designs are agreed. See [ADR 006](adr/006-order-lifecycle.md) for placement, tracking, cancellation and demo timing. See the [product brief and required tool names](idea.md) and [development gates](roadmap.md). See [ADR 005](adr/005-checkout-confirmation.md) for the agreed approval protocol.
+The planned interface exposes eight required tools plus `update_cart` and `get_order_history`. See [ADR 006](adr/006-order-lifecycle.md) for placement, tracking, cancellation and demo timing. See the [product brief and required tool names](idea.md) and [development gates](roadmap.md). See [ADR 005](adr/005-checkout-confirmation.md) for the agreed approval protocol.
 
 ## What each component owns
 
@@ -28,6 +28,19 @@ Preserve the brief's eight tool names, typed input and output requirements, toke
 ## Restaurant-scoped menus
 
 [`get_menu` (Option C)](adr/002-adaptive-menu.md) shares eligibility and ranking with search. In full-menu mode the eligibility check annotates each row. In targeted mode it excludes ineligible rows before ranking. Recompute personalized flags for each caller and validate cart writes independently.
+
+## Cart writes and order history
+
+`add_to_cart` increments quantity. `update_cart` sets quantity, removes, swaps or clears. Both call the same cart service and return the shared cart schema from `view_cart`. Every committed edit invalidates the previous preview. [Cart decision](adr/003-cart-actions.md)
+
+`get_order_history` is a read-only query over persisted orders for the authenticated user. Return bounded summaries with order ID, timestamp, restaurant, items, total and status. Omit delivery addresses and confirmation IDs. G2 can use delivered orders for preference suggestions and must recheck the current catalogue and restrictions.
+
+## Good-to-haves and bonuses
+
+- **G1** streams assistant text and readable tool activity through Genie in v1.
+- **G2** uses order history for grounded suggestions after core validation.
+- **G3** adds authenticated SSE to push state changes into chat from the existing order simulator.
+- **Bonus** considers time-of-day and weather as soft ranking inputs, voice input/output and Hinglish through Genie, and shared-link group ordering with explicit membership and checkout approval. See the [stretch roadmap](roadmap.md#gate-6--optional-work-after-v1-validation).
 
 ## Checkout and trust
 

@@ -2,7 +2,7 @@
 
 [Product and rubric](idea.md) · [Architecture](architecture.md) · [Dataset guide](../data/README.md)
 
-Each checkbox is a small deliverable with an observable check. Complete gates 1–5 for the judged version. Gate 6 is optional. All eight tool designs are agreed. Validate wire schemas and compatibility as each tool lands. Resolve request-only constraint lifetime before cart integration.
+Each checkbox is a small deliverable with an observable check. Complete gates 1–5 for the judged version. Gate 6 is optional. The target is eight required tools and two extensions. Validate wire schemas and compatibility as each tool lands. Resolve request-only constraint lifetime before cart integration.
 
 ## Definition of done for every tool
 
@@ -14,10 +14,24 @@ Each checkbox is a small deliverable with an observable check. Complete gates 1�
 ## Gate 1 · Remote proof of concept (M1, M3, M6)
 
 - [ ] **1.1** Verify public repo creation after unlock. Run the existing offline dataset checks and confirm 120 restaurants, 3,000 dishes and 40 intents.
-- [ ] **1.2** Review official names, declared schemas and examples. Save compatibility fixtures for the token endpoint and the first tool. Mark unspecified fields as project choices.
-- [ ] **1.3** Deploy a minimal HTTPS build. Write and read a test profile in Supabase from separate requests. Verify persistence after a new connection.
-- [ ] **1.4** Exercise a Supabase signup and login. Implement the exact eval-token exchange. Two identical requests create distinct users. Missing, expired and malformed tokens fail at /mcp.
-- [ ] **1.5** Implement view_cart for an authenticated empty cart. Check that the tool reads the caller's persisted state. Use a seeded cart for the second user to detect leakage.
+  - [x] Confirmed the public GitHub repository was created on 25 December 2026 at 18:34:32 IST. Offline checks confirmed all three dataset counts.
+  - [ ] Verify the after-unlock requirement if evidence becomes available. The organizer’s supplied brief gives no unlock timestamp. This does not block item 1.3.
+- [x] **1.2** Review official names, declared schemas and examples. Save compatibility fixtures for the token endpoint and the first tool. Mark unspecified fields as project choices.
+  - [x] Captured and tested the project’s [compatibility fixtures](gate-1-contracts.md).
+  - [x] Compared the organizer’s brief with the fixtures. The eval-token example and required tool names match. The detailed cart shape is a project choice.
+- [x] **1.3** Deploy a minimal HTTPS build. Write and read a test profile in Supabase from separate requests. Verify persistence after a new connection.
+  - [x] Built the root Next.js app and lockfile. Verified the locked install, offline CI, production build and local HTTP health response.
+  - [x] Verified the [public HTTPS health endpoint](https://twiggy-iota-nine.vercel.app/api/health) returns HTTP 200 without credentials.
+  - [x] Applied the persistence probe migration to the confirmed Twiggy Supabase project over verified TLS.
+  - [x] Verified a synthetic profile write and read on Vercel Production across separate HTTPS requests and database connections. Rejected missing and unknown credentials and a duplicate write. Removed the probe row.
+- [x] **1.4** Exercise a Supabase signup and login. Implement the exact eval-token exchange. Two identical requests create distinct users. Missing, expired and malformed tokens fail at /mcp.
+  - [x] Applied the private, user-owned profile migration. Verified distinct eval identities, persisted profiles, password login and authenticated MCP initialization against Supabase through the local app.
+  - [x] Verified the signup confirmation response with a stubbed Supabase response.
+  - [x] User verified production signup HTTP 202 and password login HTTP 200.
+  - [x] User confirmed receipt of the signup email and completion of verification.
+  - [x] Deployed the Supabase Auth settings and passed the auth smoke check on [Vercel Production](https://twiggy-iota-nine.vercel.app).
+- [x] **1.5** Implement view_cart for an authenticated empty cart. Check that the tool reads the caller's persisted state. Use a seeded cart for the second user to detect leakage.
+  - [x] Discovered and called `view_cart` against Vercel Production. The fresh user saw an empty cart, the seeded user saw its stored snapshot, and an injected user ID was rejected. Repeated reads left the stored cart unchanged.
 - [ ] **1.6** Enable the first direct test in the existing Python harness. Use MCP Inspector from outside the deployment to discover and call view_cart via Streamable HTTP. Repeat with an invalid credential.
 
 **Pass when** the automated test and Inspector agree on a deployed, database-backed result with the LLM disabled. Save sanitized reproduction instructions. A local-only response or hardcoded success cannot pass.
@@ -45,7 +59,7 @@ Each checkbox is a small deliverable with an observable check. Complete gates 1�
 
 ## Gate 3 · Complete MCP and transaction safety (M1–M5)
 
-- [ ] **3.1** Test [optional cart actions](adr/003-cart-actions.md) via Inspector. Replay a basic request without action and compare with explicit `add`. Verify `set_quantity` sets two while adding two increments by two. Exercise `remove`, `swap` and `clear`, including malformed inputs.
+- [ ] **3.1** Add [update_cart](adr/003-cart-actions.md) and test it via Inspector. Replay the original `add_to_cart` call. Verify `update_cart` sets two while `add_to_cart` with quantity two increments by two. Exercise `remove`, `swap` and `clear`, including malformed inputs.
 - [ ] **3.1a** Check every successful change invalidates old previews and returns the correct cart, total, ETA and revision without a follow-up read. Replay concurrent requests with the same idempotency key and verify one change.
 - [ ] **3.1b** Verify restaurant switches and profile budget overruns require permission. Explicit caps block the write. Check structured reasons and eligible alternatives, and flag extra approval only above ₹2,000.
 - [ ] **3.2** Carry request restrictions through edits. Verify a replacement cannot weaken saved exclusions or exceed a hard cap. A rejected swap leaves quantities and total unchanged.
@@ -59,6 +73,7 @@ Each checkbox is a small deliverable with an observable check. Complete gates 1�
 - [ ] **3.6** Implement cancel_order. Check allowed and late cancellations, cross-user rejection and persistent cancellation after simulated time advances.
 - [ ] **3.6a** Test Genie decline and approval, repeated cancellation and the exact PREPARING cutoff. Compare missing and foreign order errors. Verify cancelled orders stay cancelled after restart in both modes.
 - [ ] **3.7** Run all eight required tools against the deployed endpoint with Genie disabled. Exercise delivery and cancellation on separate orders. Check the Commerce API enforces the same rules.
+- [ ] **3.7a** Add read-only `get_order_history`. Verify bounded newest-first summaries, stable ordering when timestamps tie, empty history, and isolation between two users. Replay the eight required tools with both extensions registered.
 - [ ] **3.8** Repeat through Genie, including edit after preview and tracking. Test the same account across clients. An external edit invalidates Genie's prior preview.
 - [ ] **3.8a** Verify Genie reuses successful edits without a follow-up read. Test refresh after context loss, a new conversation, a suspected external edit and an explicit refresh request. Compare the panel with the latest persisted cart revision.
 
@@ -113,7 +128,12 @@ Proposed release targets for the semantic path are a gain of at least 10 percent
 ## Gate 6 · Optional work after v1 validation
 
 - [ ] **6.1** Trial time-of-day ranking through MCP. Compare breakfast and dinner at fixed times, preserving hard constraints. Demo live only if the change is useful and repeatable.
-- [ ] **6.2** Consider preference memory from past orders. Test returning and fresh users for relevance and isolation.
+- [ ] **6.2** Implement G2 preference memory using get_order_history. Show a grounded “your usual” suggestion for a returning user, check current eligibility and verify a fresh user receives no other user’s history.
 - [ ] **6.3** Rerun release checks after each retained change. Keep the validated v1 available for the demo.
 
-Multilingual support, voice, Sarvam and multi-model orchestration remain deferred. Reassess only after mandatory validation and a separate scope review.
+- [ ] **6.4** Implement G3 status pushes into Genie chat via authenticated SSE. Verify transitions arrive without a new prompt, reconnect resumes current state and foreign orders stay inaccessible.
+- [ ] **6.5** If time permits, demo voice ordering with speech input and output and test Hinglish follow-up edits.
+- [ ] **6.6** If time permits, test shared-link group ordering with two contributors and explicit checkout approval.
+- [ ] **6.7** If time permits, test weather-based recommendations against controlled weather inputs while preserving hard restrictions.
+
+Gate 4 covers G1 streaming and readable tool-call trace. Gate 6 is stretch scope after mandatory validation. Sarvam, additional languages and multi-model orchestration remain deferred.

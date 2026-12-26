@@ -1,0 +1,24 @@
+{
+  "evalToken": {
+    "request": {
+      "diet": "veg",
+      "allergens": ["peanut"],
+      "city": "Bengaluru",
+      "budget": 500
+    },
+    "response": { "token": "fixture-bearer-token" }
+  },
+  "viewCart": {
+    "name": "view_cart",
+    "arguments": {},
+    "emptyCart": {
+      "restaurant": null,
+      "items": [],
+      "total": 0,
+      "eta_minutes": null,
+      "revision": 0,
+      "warnings": [],
+      "can_checkout": false
+    }
+  }
+}

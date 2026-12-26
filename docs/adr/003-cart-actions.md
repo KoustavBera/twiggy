@@ -1,6 +1,6 @@
-# 003 · Optional actions on add_to_cart
+# 003 · Dedicated cart updates
 
-**Accepted.** Preserve the eight-tool interface and let Genie and external clients use the same [cart actions](../idea.md#accepted-cart-design--add_to_cart). Validate the default call and each action through a real client before claiming judge compatibility.
+**Accepted.** The earlier design put optional actions on `add_to_cart`. Use `add_to_cart` for increments and the additive `update_cart` tool for `set_quantity`, `remove`, `swap` and `clear`. Both use the same commerce service and return the shared cart shape. Replay required calls with the extensions registered before claiming judge compatibility.
 
 Validate action-specific inputs. A swap replaces the source dish in one transaction. Validate the resulting cart before committing. Allow removal and clearing even when the removed dish has become unavailable. A restaurant switch requires explicit permission.
 

@@ -1,6 +1,6 @@
 # Twiggy Genie · MCP-first v1
 
-India-AI-Hack · Round 2 · AI Engineer · Eight MCP tool designs agreed
+India-AI-Hack · Round 2 · AI Engineer · Ten planned MCP tools
 
 **Goal.** A compatible assistant can discover, recommend, edit, preview, place and track an order through Twiggy's authenticated MCP tools. The commerce engine owns eligibility, prices, order state and authorization. Genie is the first-party client and demonstrates the entire experience.
 
@@ -63,16 +63,18 @@ Preserve all eight names, published schemas, original catalogue IDs and required
 | --- | --- |
 | `search_restaurants` | Filter by city, cuisine, veg/diet, price, rating and ETA. Return ranked restaurants with matching dish IDs, price, spice and ETA. |
 | `get_menu` | Resolve the original restaurant ID and return dish attributes, availability and eligibility information. |
-| `add_to_cart` | Add or edit items via an optional action. Return the updated cart, total, ETA and revision. |
+| `add_to_cart` | Add an item or increment its quantity. Return the updated cart, total, ETA and revision. |
+| `update_cart` (extension) | Set quantity, remove, swap or clear. Apply the same checks and return the same cart shape. |
 | `view_cart` | Return authoritative items, quantities, total, ETA and revision. |
 | `preview_order` | Recheck the cart and issue an expiring confirmation ID tied to user, cart revision and total. Show whether extra approval is required. |
 | `place_order` | Verify confirmation and approval stage, recheck eligibility and atomically consume the ID while creating one order. |
 | `track_order` | Return the owner's order status and ETA. |
 | `cancel_order` | Enforce ownership and cancellation eligibility. Preserve cancellation across subsequent status updates. |
+| `get_order_history` (extension) | Read recent orders for the authenticated user, newest first, with bounded results. |
 
-## Accepted cart design · add_to_cart
+## Accepted cart design · add_to_cart and update_cart
 
-Keep eight tools. A basic call such as `{"dish_id":"D0001","quantity":1}` still adds one. Optional `action` values are `add` (default, increment), `set_quantity` (absolute count), `remove`, `swap` (atomic replacement using `replacement_dish_id`) and `clear` (empty cart).
+Keep the eight required tools and add `update_cart` and `get_order_history`. A basic `add_to_cart` call such as `{"dish_id":"D0001","quantity":1}` adds one. Use `update_cart` with `set_quantity` (absolute count), `remove`, `swap` (atomic replacement using `replacement_dish_id`) or `clear` (empty cart).
 
 Keep one restaurant per cart and ask before switching. Enforce diet, allergens, availability and totals in commerce code. Reject explicit cap violations, ask before exceeding the profile default and flag totals above ₹2,000 for additional checkout approval. Return structured reasons and eligible alternatives when available.
 
@@ -80,7 +82,7 @@ Failed edits preserve the cart. Each committed change invalidates prior previews
 
 ## Accepted cart retrieval · view_cart
 
-`view_cart({})` reads the authenticated user's current cart. Share the cart schema with `add_to_cart` responses, including restaurant, items, quantities, prices, total, ETA, revision, structured warnings and `can_checkout`. Recheck availability and restrictions on every read. Explain blockers without changing items or advancing the revision. Checkout readiness never grants approval.
+`view_cart({})` reads the authenticated user's current cart. Share the cart schema with `add_to_cart` and `update_cart` responses, including restaurant, items, quantities, prices, total, ETA, revision, structured warnings and `can_checkout`. Recheck availability and restrictions on every read. Explain blockers without changing items or advancing the revision. Checkout readiness never grants approval.
 
 Genie updates its panel from successful mutations and reuses those results for questions about the displayed cart. Refresh on a new conversation with an existing cart, lost context, suspected external edits or an explicit refresh request. Skip routine reads before `preview_order`, which revalidates independently. See [ADR 004](adr/004-view-cart.md).
 
@@ -152,11 +154,11 @@ A stronger demonstration than an extra feature is **recovery across clients**. P
 
 ### After mandatory validation
 
-The first live bonus candidate is time-of-day ranking through MCP. Compare breakfast and dinner under a fixed clock with identical restrictions. It reuses the search engine and qualifies for consideration under the bonus rubric. Past-order preferences (G2) follow if time permits. Test that returning-user signals stay isolated.
+G2 uses `get_order_history` to ground suggestions such as “your usual from Meghana’s?” Recheck current eligibility before offering a repeat order. G3 pushes status changes into Genie chat via SSE after checking order ownership. Time-of-day ranking through MCP is the first bonus candidate.
 
 ### Deferred until mandatory validation
 
-Multilingual conversations, Hinglish, Sarvam speech input/output, voice calls, multi-model routing, shared group carts, weather suggestions, pushed tracking (G3) and embedded MCP Apps. Defer trained ranking and additional infrastructure until evidence justifies them. The supplied catalogue supports structured filtering and contains no customer order histories for collaborative filtering.
+Bonus work after core validation includes voice ordering with speech input and output, Hinglish, shared-link group orders and weather-based suggestions. Sarvam integration, other languages, multi-model routing and embedded MCP Apps also remain deferred. Defer trained ranking and additional infrastructure until evidence justifies them. The supplied catalogue supports structured filtering and contains no customer order histories for collaborative filtering.
 
 ## Evaluation plan
 
@@ -181,7 +183,7 @@ The [six-phase roadmap](roadmap.md) owns task status and acceptance criteria. Ea
 
 1. Prove production-path authentication, remote MCP and Supabase with one read tool.
 2. Connect Genie to tested search and cart tools. Capture the basic search baseline and complete the first approved order.
-3. Complete all eight tools, edits, guardrails, tracking and cancellation through both clients.
+3. Complete the eight required tools, both extensions and the guardrails through both clients.
 4. Validate conditional hybrid retrieval, ranking, recovery and conversational quality against the baseline.
 5. Validate all mandatory requirements and publish results and walkthrough evidence.
 6. Consider shared enhancements after v1 passes.

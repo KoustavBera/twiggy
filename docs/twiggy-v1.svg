@@ -27,7 +27,7 @@
 <text x="1034" y="204" font-size="14" font-weight="400" fill="#18324a">Configurable chat model</text>
 <text x="1034" y="225" font-size="14" font-weight="400" fill="#18324a">Genie only</text>
 <rect x="363" y="301" width="320" height="86" rx="14" fill="#ffffff" stroke="#b6cadd"/>
-<text x="379" y="330" font-size="17" font-weight="700" fill="#18324a">/mcp   ·   8 typed tools</text>
+<text x="379" y="330" font-size="17" font-weight="700" fill="#18324a">/mcp   ·   10 typed tools</text>
 <text x="379" y="355" font-size="14" font-weight="400" fill="#18324a">Streamable HTTP · Zod</text>
 <text x="379" y="376" font-size="14" font-weight="400" fill="#18324a">Bearer token on each call</text>
 <rect x="731" y="301" width="218" height="86" rx="14" fill="#ffffff" stroke="#b6cadd"/>
@@ -52,7 +52,7 @@
 <rect x="662" y="486" width="271" height="123" rx="14" fill="#ffffff" stroke="#b6cadd"/>
 <text x="678" y="515" font-size="17" font-weight="700" fill="#18324a">Cart</text>
 <text x="678" y="540" font-size="14" font-weight="400" fill="#18324a">add_to_cart · view_cart</text>
-<text x="678" y="561" font-size="14" font-weight="400" fill="#18324a">Recheck prices and constraints</text>
+<text x="678" y="561" font-size="14" font-weight="400" fill="#18324a">update_cart</text>
 <text x="678" y="582" font-size="14" font-weight="400" fill="#18324a">Edits invalidate previews</text>
 <rect x="379" y="627" width="269" height="126" rx="14" fill="#ffffff" stroke="#b6cadd"/>
 <text x="395" y="656" font-size="17" font-weight="700" fill="#18324a">Checkout</text>
@@ -62,7 +62,7 @@
 <rect x="662" y="627" width="271" height="126" rx="14" fill="#ffffff" stroke="#b6cadd"/>
 <text x="678" y="656" font-size="17" font-weight="700" fill="#18324a">Delivery</text>
 <text x="678" y="681" font-size="14" font-weight="400" fill="#18324a">track_order · cancel_order</text>
-<text x="678" y="702" font-size="14" font-weight="400" fill="#18324a">Prep + travel time for ETA</text>
+<text x="678" y="702" font-size="14" font-weight="400" fill="#18324a">get_order_history</text>
 <text x="678" y="723" font-size="14" font-weight="400" fill="#18324a">Cancel only before PREPARING</text>
 <rect x="363" y="811" width="586" height="56" rx="14" fill="#183952" stroke="none"/>
 <text x="385" y="846" font-size="18" font-weight="700" fill="white">Drizzle ORM   /   transactional reads and writes</text>

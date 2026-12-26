@@ -1,0 +1,8 @@
+.env
+.env.*
+!.env.example
+.twiggy/
+.uv-cache/
+.agents/
+.codex/
+evals/results/

@@ -101,6 +101,6 @@ See [docs/adr/](docs/adr/) for architecture decision records (to be added as dec
 
 ## 7. Contract decisions
 
-- Keep exactly eight tools. Use optional actions on `add_to_cart` for edits and preserve the original add input ([ADR 003](docs/adr/003-cart-actions.md)).
+- Keep the eight required contracts and expose `update_cart` and `get_order_history` as extensions. Preserve the original add input and use `update_cart` for edits ([ADR 003](docs/adr/003-cart-actions.md)).
 - Above ₹2,000 the first `place_order` consumes the first ID and returns a distinct second ID for the same preview without placing an order. Genie must ask again. The server verifies the sequence, while each client collects consent ([ADR 005](docs/adr/005-checkout-confirmation.md)).
 - Still open for Gate 3: define how long request-only constraints persist across clients. Preserve relevant restrictions across edits and never weaken the profile.
