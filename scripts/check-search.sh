@@ -2,8 +2,8 @@
 set -euo pipefail
 
 mode=${1:-smoke}
-if [[ "$mode" != smoke && "$mode" != baseline && "$mode" != routing ]]; then
-  printf '%s\n' 'Usage: bash scripts/check-search.sh [smoke|baseline|routing]' >&2
+if [[ "$mode" != smoke && "$mode" != baseline && "$mode" != routing && "$mode" != fallback ]]; then
+  printf '%s\n' 'Usage: bash scripts/check-search.sh [smoke|baseline|routing|fallback]' >&2
   exit 2
 fi
 origin=http://127.0.0.1:3101
@@ -16,14 +16,19 @@ npm run build
 server_log=$(mktemp)
 server_options=()
 audit_path=
-if [[ "$mode" == baseline || "$mode" == routing ]]; then
+if [[ "$mode" == baseline || "$mode" == routing || "$mode" == fallback ]]; then
   audit_path=$(mktemp)
   export TWIGGY_BASELINE_AUDIT="$audit_path"
   export RETRIEVAL_MODE=sql
-  if [[ "$mode" == routing ]]; then export RETRIEVAL_MODE=hybrid; fi
+  if [[ "$mode" != baseline ]]; then export RETRIEVAL_MODE=hybrid; fi
   server_options=(--import ./scripts/sql-baseline-guard.mjs)
 fi
-node "${server_options[@]}" node_modules/next/dist/bin/next start --hostname 127.0.0.1 --port 3101 >"$server_log" 2>&1 &
+if [[ "$mode" == fallback ]]; then
+  export TWIGGY_FALLBACK_SMOKE=1
+  node "${server_options[@]}" --import tsx scripts/search-fallback-server.ts >"$server_log" 2>&1 &
+else
+  node "${server_options[@]}" node_modules/next/dist/bin/next start --hostname 127.0.0.1 --port 3101 >"$server_log" 2>&1 &
+fi
 server_pid=$!
 
 cleanup() {
@@ -47,6 +52,10 @@ for attempt in {1..30}; do
     fi
     if [[ "$mode" == routing ]]; then
       node --import tsx scripts/search-mcp-smoke.ts --routing
+      exit 0
+    fi
+    if [[ "$mode" == fallback ]]; then
+      node --import tsx scripts/search-mcp-smoke.ts --fallback
       exit 0
     fi
     node --import tsx scripts/search-mcp-smoke.ts

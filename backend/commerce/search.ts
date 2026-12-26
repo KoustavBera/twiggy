@@ -16,6 +16,7 @@ import {
 } from "./checks";
 import { readOrderingProfile } from "./profile";
 import { encodeQuery } from "./query-embedding";
+import { createQueryEmbeddingCache } from "./query-embedding-cache";
 import {
   filterMixedCandidates,
   mergeHybridResults,
@@ -23,6 +24,8 @@ import {
   rankSearchResults,
 } from "./search-ranking";
 import { routeSearchQuery } from "./search-routing";
+
+const lookupQueryEmbedding = createQueryEmbeddingCache(encodeQuery);
 
 const candidateSchema = dishMatchSchema.omit({ id: true, name: true }).extend({
   dish_id: z.string(),
@@ -109,10 +112,11 @@ export async function searchRestaurants(userId: string, input: unknown) {
     }
 
     // Start inference while PostgreSQL reads eligible keyword candidates.
-    const [rawRows, embedding] = await Promise.all([
-      eligibleRows,
-      encodeQuery(query).catch(() => null),
-    ]);
+    const [rawRows, { vector: embedding, cache, embedding_calls }] =
+      await Promise.all([
+        eligibleRows,
+        lookupQueryEmbedding(query, indexVersion),
+      ]);
     const rows = candidateSchema.array().parse(rawRows);
     const eligible =
       route === "mixed" ? filterMixedCandidates(rows, requiredKeywords) : rows;
@@ -127,7 +131,7 @@ export async function searchRestaurants(userId: string, input: unknown) {
     if (!eligible.length) {
       return {
         results: searchResultsSchema.parse({ restaurants: [] }),
-        retrieval: { route, source: "sql" },
+        retrieval: { route, source: "sql", cache, embedding_calls },
       };
     }
     const byId = new Map(eligible.map((row) => [row.dish_id, row]));
@@ -156,8 +160,8 @@ export async function searchRestaurants(userId: string, input: unknown) {
       ? mergeHybridResults(keyword, vector, options.limit)
       : rankSearchResults(eligible, keywordOptions);
     const retrieval = vector.length
-      ? { route, source: "hybrid" }
-      : { route, source: "sql", degraded: true };
+      ? { route, source: "hybrid", cache, embedding_calls }
+      : { route, source: "sql", degraded: true, cache, embedding_calls };
     return { results: searchResultsSchema.parse(results), retrieval };
   } finally {
     await close();

@@ -11,7 +11,12 @@ export type QueryEmbeddingCacheOptions = {
 };
 
 function normalizeQuery(text: string): string {
-  return text.trim().replace(/\s+/g, " ").toLowerCase();
+  return text
+    .normalize("NFC")
+    .trim()
+    .replace(/\s+/g, " ")
+    .toLowerCase()
+    .normalize("NFC");
 }
 
 export function createQueryEmbeddingCache(
@@ -61,7 +66,8 @@ export function createQueryEmbeddingCache(
       };
     }
 
-    const request = encode(normalized)
+    const request = Promise.resolve()
+      .then(() => encode(normalized))
       .then((vector) => {
         remember(key, vector);
         return vector;

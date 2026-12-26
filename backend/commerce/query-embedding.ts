@@ -52,7 +52,11 @@ async function readSafeApiError(response: Response): Promise<{
   return { message, body };
 }
 
-function parseRetryDelayMs(body: string, response: Response, fallbackMs: number) {
+function parseRetryDelayMs(
+  body: string,
+  response: Response,
+  fallbackMs: number,
+) {
   const header = response.headers.get("retry-after");
   if (header) {
     const seconds = Number(header);

@@ -71,7 +71,9 @@ Completed work and planned checks. See the [roadmap](roadmap.md) for acceptance 
 - [x] **2.4e** Added local MiniLM query encoding, eligible pgvector lookup and stable fusion by dish ID. Added regression tests for required dish words and duplicate results.
 - [x] **2.4e** Verified semantic retrieval beyond keyword overlap, mixed paneer, budget, ETA and allergen constraints, stable ordering and no duplicate dish IDs through local production MCP against Twiggy Supabase. The guard recorded zero outbound model fetches. All ten SQL baseline calls matched the pinned IDs and tool schema.
 - [ ] **2.4e** Smoke-test hybrid search on the public deployment once a compatible live encoder is available.
-- [ ] **2.4f–2.4g** Verify cache reuse across different profiles with fresh eligibility, then test safe, visible SQL fallback.
+- [x] **2.4f** Wired the bounded, versioned query vector cache into semantic and mixed searches. Added MCP cache metrics and regression tests for normalization, model version changes, expiry, eviction and failed calls.
+- [x] **2.4f** Verified one cold Gemini request and zero warm requests through local production MCP. The second user shared the vector and received fresh dairy exclusions. All ten SQL baseline calls matched the pinned IDs and tool schema. The public endpoint returned no hybrid or cache metadata.
+- [x] **2.4g** Ran `npm run check:search-fallback`. Gemini timeout and missing vectors returned three degraded SQL responses matching the eligible exact reference. The nonempty cart and its stored revision matched before and after, and the temporary user was removed.
 - [ ] **2.5–2.5b** Verify full and targeted menus, personalized flags, injection resistance and rejected unsafe adds.
 - [ ] **2.6** Verify deployed discovery directly before checking streaming Genie results and clarification.
 - [ ] **2.7–2.9** Verify cart persistence, preview expiry and standard checkout in both clients. Decline creates no order. Block high-value placement.

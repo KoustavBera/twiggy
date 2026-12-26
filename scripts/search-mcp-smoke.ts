@@ -2,11 +2,18 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { parseEnv } from "node:util";
 import { createClient } from "@supabase/supabase-js";
+import { eq } from "drizzle-orm";
 import { parseGate1BackendEnv } from "../backend/config/env";
-import { evalTokenResponseSchema, emptyCart } from "../backend/contracts/gate1";
+import {
+  cartSnapshotSchema,
+  evalTokenResponseSchema,
+  emptyCart,
+} from "../backend/contracts/gate1";
 import { searchResultsSchema } from "../backend/contracts/search";
 import { captureSqlBaseline } from "./search-baseline";
 import { loadCatalogue } from "../backend/db/catalogue";
+import { migrationDatabase } from "../backend/db/migration-target";
+import { carts } from "../backend/db/schema";
 
 const origin = "http://127.0.0.1:3101";
 let check = "setup";
@@ -127,6 +134,185 @@ async function run() {
       return;
     }
 
+    if (process.argv.includes("--fallback")) {
+      check = "initialize fallback test";
+      const auditPath = process.env.TWIGGY_BASELINE_AUDIT;
+      assert.ok(auditPath);
+      const events = () => readFileSync(auditPath, "utf8").trim().split("\n");
+      assert.ok(events().includes("missing-index-ready"));
+      const token = await provision({
+        ...smokeProfile("Pune"),
+        allergens: ["peanut", "soy"],
+      });
+      const userId = users.at(-1);
+      assert.ok(userId);
+      await discover(token);
+
+      const dish = source.dishes.find((entry) => entry.id === "D0407");
+      const restaurant = source.restaurants.find(
+        (entry) => entry.id === dish?.restaurant_id,
+      );
+      assert.ok(dish && restaurant?.is_open && restaurant.city === "Pune");
+      const cart = cartSnapshotSchema.parse({
+        ...emptyCart,
+        restaurant: { id: restaurant.id, name: restaurant.name },
+        items: [
+          {
+            dish_id: dish.id,
+            name: dish.name,
+            quantity: 1,
+            unit_price: dish.price,
+          },
+        ],
+        total: dish.price,
+        revision: 1,
+      });
+      const { db, close } = migrationDatabase();
+      try {
+        const seeded = await db
+          .update(carts)
+          .set({ snapshot: cart })
+          .where(eq(carts.userId, userId))
+          .returning({ userId: carts.userId });
+        assert.equal(seeded.length, 1);
+      } finally {
+        await close();
+      }
+
+      const call = async (name: string, args: object) => {
+        const reply = await rpc(token, "tools/call", { name, arguments: args });
+        assert.ok(reply.result && !reply.result.isError && !reply.error);
+        return reply.result;
+      };
+      check = "read seeded cart before fallback";
+      assert.deepEqual((await call("view_cart", {})).structuredContent, cart);
+
+      const filters = {
+        max_total: 300,
+        max_eta_minutes: 70,
+        max_spice: 4,
+        min_rating: 3.5,
+      };
+      check = "exact SQL reference";
+      const sql = await call("search_restaurants", {
+        ...filters,
+        query: "paneer",
+      });
+      assert.deepEqual(sql._meta?.["twiggy/retrieval"], {
+        route: "exact",
+        source: "sql",
+      });
+      const expected = searchResultsSchema.parse(sql.structuredContent);
+      assert.ok(expected.restaurants.length > 0);
+      for (const match of expected.restaurants) {
+        const sourceRestaurant = source.restaurants.find(
+          (entry) => entry.id === match.id,
+        );
+        assert.ok(
+          sourceRestaurant?.is_open && sourceRestaurant.city === "Pune",
+        );
+        assert.equal(match.city, "Pune");
+        assert.ok(match.rating >= filters.min_rating);
+        for (const item of match.dishes) {
+          const sourceDish = source.dishes.find(
+            (entry) => entry.id === item.id,
+          );
+          assert.ok(sourceDish && sourceDish.restaurant_id === match.id);
+          assert.match(sourceDish.name, /\bpaneer\b/i);
+          assert.equal(sourceDish.veg_type, "veg");
+          assert.deepEqual(item.allergens, sourceDish.allergens);
+          assert.ok(
+            !item.allergens.includes("peanut") &&
+              !item.allergens.includes("soy"),
+          );
+          assert.equal(item.price, sourceDish.price);
+          assert.ok(
+            item.price <= filters.max_total &&
+              item.eta_minutes <= filters.max_eta_minutes,
+          );
+          assert.ok(item.spice_level <= filters.max_spice);
+        }
+      }
+
+      const scenarios = [
+        {
+          name: "Gemini timeout",
+          cache: "miss",
+          calls: 1,
+          fetches: 1,
+          successes: 0,
+        },
+        {
+          name: "missing index after successful Gemini retry",
+          cache: "miss",
+          calls: 1,
+          fetches: 2,
+          successes: 1,
+        },
+        {
+          name: "missing index with warm query vector",
+          cache: "hit",
+          calls: 0,
+          fetches: 2,
+          successes: 1,
+        },
+      ];
+      for (const scenario of scenarios) {
+        check = scenario.name;
+        const result = await call("search_restaurants", {
+          ...filters,
+          query: "Comforting paneer dishes",
+        });
+        assert.deepEqual(result._meta?.["twiggy/retrieval"], {
+          route: "mixed",
+          source: "sql",
+          degraded: true,
+          cache: scenario.cache,
+          embedding_calls: scenario.calls,
+        });
+        assert.ok(
+          result.content.some((item: { text?: string }) =>
+            item.text?.includes("Showing keyword results."),
+          ),
+        );
+        assert.deepEqual(
+          searchResultsSchema.parse(result.structuredContent),
+          expected,
+        );
+        const audit = events();
+        assert.equal(
+          audit.filter((event) => event === "embedding-timeout").length,
+          1,
+        );
+        assert.equal(
+          audit.filter((event) => event === "embedding-fetch").length,
+          scenario.fetches,
+        );
+        assert.equal(
+          audit.filter((event) => event === "embedding-ok").length,
+          scenario.successes,
+        );
+        assert.ok(!audit.includes("blocked-fetch"));
+        check = `cart after ${scenario.name}`;
+        assert.deepEqual((await call("view_cart", {})).structuredContent, cart);
+      }
+      check = "persisted cart after fallback";
+      const finalDatabase = migrationDatabase();
+      try {
+        const [stored] = await finalDatabase.db
+          .select({ snapshot: carts.snapshot })
+          .from(carts)
+          .where(eq(carts.userId, userId));
+        assert.deepEqual(stored?.snapshot, cart);
+      } finally {
+        await finalDatabase.close();
+      }
+      console.log(
+        "MCP fallback checks passed. Three degraded SQL results, zero hybrid results, unchanged cart.",
+      );
+      return;
+    }
+
     if (process.argv.includes("--routing")) {
       check = "initialize hybrid routing";
       const auditPath = process.env.TWIGGY_BASELINE_AUDIT;
@@ -182,12 +368,19 @@ async function run() {
         },
       ] as const;
 
+      const embeddingFetches = () =>
+        readFileSync(auditPath, "utf8")
+          .split("\n")
+          .filter((event) => event === "embedding-fetch").length;
+      const retrievalMetadata = (response: Awaited<ReturnType<typeof rpc>>) =>
+        response.result?._meta?.["twiggy/retrieval"];
       for (const scenario of cases) {
         check = `hybrid ${scenario.route} routing`;
         const request = {
           name: "search_restaurants",
           arguments: scenario.input,
         };
+        const beforeFetches = embeddingFetches();
         let response = await rpc(token, "tools/call", request);
         if (
           response.result?.isError &&
@@ -200,10 +393,14 @@ async function run() {
         assert.ok(
           response.result && !response.result.isError && !response.error,
         );
-        assert.deepEqual(response.result._meta?.["twiggy/retrieval"], {
+        const usesEmbedding =
+          scenario.route === "semantic" || scenario.route === "mixed";
+        assert.deepEqual(retrievalMetadata(response), {
           route: scenario.route,
           source: scenario.source,
+          ...(usesEmbedding ? { cache: "miss", embedding_calls: 1 } : {}),
         });
+        assert.equal(embeddingFetches() - beforeFetches, usesEmbedding ? 1 : 0);
         const { restaurants } = searchResultsSchema.parse(
           response.result.structuredContent,
         );
@@ -242,6 +439,72 @@ async function run() {
             repeat.result?.structuredContent,
             response.result.structuredContent,
           );
+          assert.deepEqual(retrievalMetadata(repeat), {
+            route: "mixed",
+            source: "hybrid",
+            cache: "hit",
+            embedding_calls: 0,
+          });
+          assert.equal(embeddingFetches(), beforeFetches + 1);
+        }
+
+        if (scenario.route === "semantic") {
+          const warmRequest = {
+            ...request,
+            arguments: {
+              ...scenario.input,
+              query: "  SOMETHING   comforting after work  ",
+            },
+          };
+          check = "same-user normalized cache hit";
+          const warm = await rpc(token, "tools/call", warmRequest);
+          const warmMetadata = {
+            route: "semantic",
+            source: "hybrid",
+            cache: "hit",
+            embedding_calls: 0,
+          };
+          assert.deepEqual(retrievalMetadata(warm), warmMetadata);
+          assert.deepEqual(
+            warm.result?.structuredContent,
+            response.result.structuredContent,
+          );
+          assert.equal(embeddingFetches(), beforeFetches + 1);
+
+          check = "cross-user cache hit with fresh allergen eligibility";
+          const originalDishes = restaurants.flatMap(({ dishes }) => dishes);
+          const additionalAllergen = originalDishes.flatMap(
+            ({ allergens }) => allergens,
+          )[0];
+          assert.ok(additionalAllergen && additionalAllergen !== "peanut");
+          const excludedIds = new Set(
+            originalDishes
+              .filter(({ allergens }) => allergens.includes(additionalAllergen))
+              .map(({ id }) => id),
+          );
+          assert.ok(excludedIds.size > 0);
+          const otherToken = await provision({
+            ...smokeProfile("Pune"),
+            allergens: ["peanut", additionalAllergen],
+          });
+          await discover(otherToken);
+          const other = await rpc(otherToken, "tools/call", warmRequest);
+          assert.deepEqual(retrievalMetadata(other), warmMetadata);
+          const otherDishes = searchResultsSchema
+            .parse(other.result?.structuredContent)
+            .restaurants.flatMap(({ dishes }) => dishes);
+          assert.ok(otherDishes.length > 0);
+          for (const dish of otherDishes) {
+            assert.ok(!excludedIds.has(dish.id));
+            assert.ok(
+              !dish.allergens.includes("peanut") &&
+                !dish.allergens.includes(additionalAllergen),
+            );
+          }
+          assert.equal(embeddingFetches(), beforeFetches + 1);
+          console.log(
+            `Verified one cold Gemini request, zero warm requests, and fresh ${additionalAllergen} exclusions across users.`,
+          );
         }
       }
       check = "routing fetch audit";
@@ -252,7 +515,7 @@ async function run() {
       );
       assert.ok(!audit.includes("blocked-fetch"));
       console.log(
-        "MCP hybrid checks passed with local MiniLM and no outbound model fetches.",
+        "MCP hybrid checks passed with audited Gemini fetches and no unexpected outbound requests.",
       );
       return;
     }
