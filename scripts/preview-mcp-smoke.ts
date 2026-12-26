@@ -249,6 +249,69 @@ async function run() {
       });
     });
     seededCatalogue = true;
+    async function verifyFinalHigh(other: { token: string; userId: string }) {
+      step = "fresh second approval places a high-value order once";
+      await db.update(dishes).set({ price: 2001 }).where(eq(dishes.id, dishId));
+      await callCartTool(
+        other.token,
+        "add_to_cart",
+        { dish_id: dishId, quantity: 1 },
+        endpoint,
+      );
+      const startHigh = async () => {
+        const quote = await preview(other.token);
+        return additionalApprovalSchema.parse(
+          await callCartTool(
+            other.token,
+            "place_order",
+            {
+              confirmation_id: quote.confirmation_id,
+            },
+            endpoint,
+          ),
+        );
+      };
+      step = "issue stage two for expiry test";
+      const expired = await startHigh();
+      step = "expire the stage-two fixture";
+      const clock = Date.now();
+      await db
+        .update(orderPreviews)
+        .set({
+          issuedAt: new Date(clock - 2000),
+          expiresAt: new Date(clock - 1000),
+        })
+        .where(
+          and(
+            eq(orderPreviews.userId, other.userId),
+            eq(orderPreviews.confirmationId, expired.confirmation_id),
+          ),
+        );
+      await assert.rejects(
+        () => place(other.token, expired.confirmation_id),
+        assertErrorCode("confirmation_expired"),
+      );
+      assert.equal((await placedRows(other.userId)).length, 0);
+      step = "issue a fresh stage two after expiry";
+      const second = await startHigh();
+      step = "race final high-value approvals";
+      const final = await Promise.allSettled(
+        [1, 2].map(() => place(other.token, second.confirmation_id)),
+      );
+      const winner = final.find((item) => item.status === "fulfilled");
+      assert.equal(winner?.value.total, 2001);
+      assert.equal(
+        final.filter((item) => item.status === "fulfilled").length,
+        1,
+      );
+      assert.equal((await placedRows(other.userId)).length, 1);
+    }
+    if (process.argv.includes("--high-only")) {
+      await verifyFinalHigh(other);
+      console.log("High-value final approval and expiry passed.");
+      return;
+    }
+
     trace.length = 0;
 
     step = "add to displayed total to preview without a cart read";
@@ -609,57 +672,7 @@ async function run() {
       assert.deepEqual(clearedRow.constraints, {});
       assert.equal(clearedRow.approvedTotal, null);
       assert.equal((await placedRows(other.userId)).length, 0);
-      step = "fresh second approval places a high-value order once";
-      await db.update(dishes).set({ price: 2001 }).where(eq(dishes.id, dishId));
-      await callCartTool(
-        other.token,
-        "add_to_cart",
-        { dish_id: dishId, quantity: 1 },
-        endpoint,
-      );
-      const startHigh = async () => {
-        const quote = await preview(other.token);
-        return additionalApprovalSchema.parse(
-          await callCartTool(
-            other.token,
-            "place_order",
-            {
-              confirmation_id: quote.confirmation_id,
-            },
-            endpoint,
-          ),
-        );
-      };
-      const expired = await startHigh();
-      const clock = Date.now();
-      await db
-        .update(orderPreviews)
-        .set({
-          issuedAt: new Date(clock - 2000),
-          expiresAt: new Date(clock - 1000),
-        })
-        .where(
-          and(
-            eq(orderPreviews.userId, other.userId),
-            eq(orderPreviews.confirmationId, expired.confirmation_id),
-          ),
-        );
-      await assert.rejects(
-        () => place(other.token, expired.confirmation_id),
-        assertErrorCode("confirmation_expired"),
-      );
-      assert.equal((await placedRows(other.userId)).length, 0);
-      const second = await startHigh();
-      const final = await Promise.allSettled(
-        [1, 2].map(() => place(other.token, second.confirmation_id)),
-      );
-      const winner = final.find((item) => item.status === "fulfilled");
-      assert.equal(winner?.value.total, 2001);
-      assert.equal(
-        final.filter((item) => item.status === "fulfilled").length,
-        1,
-      );
-      assert.equal((await placedRows(other.userId)).length, 1);
+      await verifyFinalHigh(other);
       console.log(
         "Direct MCP checkout passed at ₹2,000 and ₹2,001, including rollback and second-stage races.",
       );
@@ -703,5 +716,14 @@ run().catch((error: unknown) => {
   console.error(
     `Preview smoke failed during ${step}: ${error instanceof Error ? error.name : "unknown error"}`,
   );
+  if (error instanceof CartRequestError)
+    console.error("MCP error code", error.code, error.status);
+  if (
+    error instanceof Error &&
+    error.cause &&
+    typeof error.cause === "object" &&
+    "code" in error.cause
+  )
+    console.error("Fixture error code", error.cause.code);
   process.exitCode = 1;
 });

@@ -77,6 +77,15 @@ test("resolveAuthOrigin preserves loopback origins and pins APP_URL otherwise", 
     resolveAuthOrigin(new Request("http://127.0.0.1:3000/auth/callback")),
     "http://127.0.0.1:3000",
   );
+  // Preserve exact loopback Host header when Next.js rewrites request.url to localhost.
+  assert.equal(
+    resolveAuthOrigin(
+      new Request("http://localhost:3101/api/auth/oauth", {
+        headers: { Host: "127.0.0.1:3101" },
+      }),
+    ),
+    "http://127.0.0.1:3101",
+  );
   assert.equal(
     resolveAuthOrigin(new Request("https://spoofed.example/api/auth/oauth")),
     "https://app.example.test",

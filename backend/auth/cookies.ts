@@ -257,6 +257,13 @@ export function isSameOriginRequest(request: Request): boolean {
 export function resolveAuthOrigin(request: Request): string {
   try {
     const reqUrl = new URL(request.url);
+    const hostHeader = request.headers.get("host")?.trim();
+    if (hostHeader) {
+      const hostOrigin = parseOrigin(`${reqUrl.protocol}//${hostHeader}`);
+      if (hostOrigin && LOOPBACK_HOSTS.has(new URL(hostOrigin).hostname)) {
+        return hostOrigin;
+      }
+    }
     if (LOOPBACK_HOSTS.has(reqUrl.hostname)) {
       return reqUrl.origin;
     }
