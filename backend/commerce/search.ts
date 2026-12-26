@@ -1,4 +1,4 @@
-import { and, eq, gte, lte, sql } from "drizzle-orm";
+import { and, asc, eq, gte, inArray, lte, sql } from "drizzle-orm";
 import { z } from "zod";
 import {
   dishMatchSchema,
@@ -6,7 +6,8 @@ import {
   searchResultsSchema,
 } from "../contracts/search";
 import { openDatabase } from "../db/client";
-import { dishes, restaurants } from "../db/schema";
+import { indexVersion } from "../db/dish-index";
+import { dishEmbeddings, dishes, restaurants } from "../db/schema";
 import {
   dishEtaMinutes,
   eligibleDishConditions,
@@ -14,7 +15,13 @@ import {
   resolveOrderingConstraints,
 } from "./checks";
 import { readOrderingProfile } from "./profile";
-import { rankSearchResults } from "./search-ranking";
+import { encodeQuery } from "./query-embedding";
+import {
+  filterMixedCandidates,
+  mergeHybridResults,
+  rankKeywordCandidates,
+  rankSearchResults,
+} from "./search-ranking";
 import { routeSearchQuery } from "./search-routing";
 
 const candidateSchema = dishMatchSchema.omit({ id: true, name: true }).extend({
@@ -49,7 +56,7 @@ export async function searchRestaurants(userId: string, input: unknown) {
   });
   const { db, close } = openDatabase(process.env.DATABASE_URL);
   try {
-    const rows = await db
+    const eligibleRows = db
       .select({
         dish_id: dishes.id,
         dish_name: dishes.name,
@@ -84,10 +91,74 @@ export async function searchRestaurants(userId: string, input: unknown) {
             : lte(dishes.spice_level, options.max_spice),
         ),
       );
-    const results = searchResultsSchema.parse(
-      rankSearchResults(candidateSchema.array().parse(rows), options),
+    const route = routing?.route;
+    const requiredKeywords =
+      routing && "requiredKeywords" in routing
+        ? (routing.requiredKeywords ?? [])
+        : [];
+    const query = options.query;
+    if (!query || (route !== "semantic" && route !== "mixed")) {
+      const results = rankSearchResults(
+        candidateSchema.array().parse(await eligibleRows),
+        options,
+      );
+      return {
+        results: searchResultsSchema.parse(results),
+        retrieval: route ? { route, source: "sql" } : undefined,
+      };
+    }
+
+    // Start inference while PostgreSQL reads eligible keyword candidates.
+    const [rawRows, embedding] = await Promise.all([
+      eligibleRows,
+      encodeQuery(query).catch(() => null),
+    ]);
+    const rows = candidateSchema.array().parse(rawRows);
+    const eligible =
+      route === "mixed" ? filterMixedCandidates(rows, requiredKeywords) : rows;
+    const keywordOptions =
+      route === "mixed"
+        ? { ...options, query: requiredKeywords.join(" ") }
+        : options;
+    const keyword = rankKeywordCandidates(eligible, keywordOptions).slice(
+      0,
+      30,
     );
-    return { results, routing };
+    if (!eligible.length) {
+      return {
+        results: searchResultsSchema.parse({ restaurants: [] }),
+        retrieval: { route, source: "sql" },
+      };
+    }
+    const byId = new Map(eligible.map((row) => [row.dish_id, row]));
+    let nearest: { id: string }[] = [];
+    if (embedding) {
+      const distance = sql<number>`${dishEmbeddings.embedding}
+        OPERATOR(extensions.<=>) ${JSON.stringify(embedding)}::extensions.vector`;
+      nearest = await db
+        .select({ id: dishEmbeddings.dish_id })
+        .from(dishEmbeddings)
+        .where(
+          and(
+            eq(dishEmbeddings.model_version, indexVersion),
+            inArray(dishEmbeddings.dish_id, [...byId.keys()]),
+          ),
+        )
+        .orderBy(asc(distance), asc(dishEmbeddings.dish_id))
+        .limit(30)
+        .catch(() => []);
+    }
+    const vector = nearest.flatMap(({ id }) => {
+      const row = byId.get(id);
+      return row ? [row] : [];
+    });
+    const results = vector.length
+      ? mergeHybridResults(keyword, vector, options.limit)
+      : rankSearchResults(eligible, keywordOptions);
+    const retrieval = vector.length
+      ? { route, source: "hybrid" }
+      : { route, source: "sql", degraded: true };
+    return { results: searchResultsSchema.parse(results), retrieval };
   } finally {
     await close();
   }

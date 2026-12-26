@@ -65,32 +65,15 @@ type RestaurantMatch = {
   dishes: z.input<typeof dishMatchSchema>[];
 };
 
-// Only pass candidates that have already satisfied the SQL hard filters.
-export function rankSearchResults(
+function groupRankedDishes(
   rows: readonly SearchCandidate[],
-  options: SearchArguments,
+  limit: number = sqlRanking.defaultRestaurantLimit,
 ) {
-  const terms = [...new Set(searchWords(options.query ?? ""))];
-  if (options.query && !terms.length) return { restaurants: [] };
-
-  const ranked = rows
-    .flatMap((row) => {
-      const score = scoreCandidate(row, terms, options.preferred_spice);
-      return score === null ? [] : [{ row, score }];
-    })
-    .sort(
-      (a, b) =>
-        b.score - a.score ||
-        a.row.restaurant_id.localeCompare(b.row.restaurant_id) ||
-        a.row.dish_id.localeCompare(b.row.dish_id),
-    );
-
   const groups = new Map<string, RestaurantMatch>();
-  for (const { row } of ranked) {
+  for (const row of rows) {
     let group = groups.get(row.restaurant_id);
     if (!group) {
-      if (groups.size >= (options.limit ?? sqlRanking.defaultRestaurantLimit))
-        continue;
+      if (groups.size >= limit) continue;
       group = {
         id: row.restaurant_id,
         name: row.restaurant_name,
@@ -115,4 +98,76 @@ export function rankSearchResults(
     }
   }
   return { restaurants: [...groups.values()] };
+}
+
+function compareIds(a: SearchCandidate, b: SearchCandidate) {
+  return (
+    a.restaurant_id.localeCompare(b.restaurant_id) ||
+    a.dish_id.localeCompare(b.dish_id)
+  );
+}
+
+// Only pass candidates that have already satisfied the SQL hard filters.
+export function rankKeywordCandidates(
+  rows: readonly SearchCandidate[],
+  options: SearchArguments,
+) {
+  const terms = [...new Set(searchWords(options.query ?? ""))];
+  if (options.query && !terms.length) return [];
+  return rows
+    .flatMap((row) => {
+      const score = scoreCandidate(row, terms, options.preferred_spice);
+      return score === null ? [] : [{ row, score }];
+    })
+    .sort((a, b) => b.score - a.score || compareIds(a.row, b.row))
+    .map(({ row }) => row);
+}
+
+export function rankSearchResults(
+  rows: readonly SearchCandidate[],
+  options: SearchArguments,
+) {
+  return groupRankedDishes(rankKeywordCandidates(rows, options), options.limit);
+}
+
+export function filterMixedCandidates(
+  rows: readonly SearchCandidate[],
+  keywords: readonly string[],
+) {
+  return rows.filter((row) => {
+    let required = ` ${keywords.join(" ")} `;
+    // Separate full venue and multiword cuisine names from dish requirements.
+    for (const label of [row.restaurant_name, row.cuisine]) {
+      const phrase = searchWords(label);
+      if (phrase.length > 1)
+        required = required.replace(` ${phrase.join(" ")} `, " ");
+    }
+    const dishTerms = new Set(searchWords(row.dish_name));
+    return searchWords(required).every((word) => dishTerms.has(word));
+  });
+}
+
+export function mergeHybridResults(
+  keyword: readonly SearchCandidate[],
+  vector: readonly SearchCandidate[],
+  limit?: number,
+) {
+  const scores = new Map<string, { row: SearchCandidate; score: number }>();
+  for (const candidates of [keyword, vector]) {
+    for (const [index, row] of candidates.entries()) {
+      const previous = scores.get(row.dish_id);
+      // Reciprocal rank fusion gives both ranked lists equal weight.
+      scores.set(row.dish_id, {
+        row: previous?.row ?? row,
+        score: (previous?.score ?? 0) + 1 / (60 + index + 1),
+      });
+    }
+  }
+  const ranked = [...scores.values()].sort(
+    (a, b) => b.score - a.score || compareIds(a.row, b.row),
+  );
+  return groupRankedDishes(
+    ranked.map(({ row }) => row),
+    limit,
+  );
 }

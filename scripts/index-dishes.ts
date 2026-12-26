@@ -1,10 +1,8 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
+import { parseEnv } from "node:util";
 import { eq, sql } from "drizzle-orm";
-import {
-  embeddingModel,
-  embeddingVectorSchema,
-} from "../backend/contracts/embedding";
+import { encodeTexts } from "../backend/commerce/query-embedding";
 import { loadCatalogue } from "../backend/db/catalogue";
 import {
   indexVersion,
@@ -14,21 +12,27 @@ import {
 import { migrationDatabase } from "../backend/db/migration-target";
 import { dishEmbeddings } from "../backend/db/schema";
 
-function encode(texts: string[]) {
-  const output = execFileSync(
-    ".twiggy/bin/python",
-    ["scripts/encode_dishes.py"],
-    {
-      input: JSON.stringify({ ...embeddingModel, texts }),
-      encoding: "utf8",
-      maxBuffer: 48 * 1024 * 1024,
-      env: { ...process.env, HF_HUB_OFFLINE: "1" },
-    },
-  );
-  return embeddingVectorSchema
-    .array()
-    .length(texts.length)
-    .parse(JSON.parse(output));
+const BATCH_SIZE = 100;
+const BATCH_PACE_MS = 62_000;
+
+function readGeminiKey() {
+  const key =
+    process.env.GEMINI_API_KEY ??
+    parseEnv(readFileSync(".env", "utf8")).GEMINI_API_KEY;
+  if (!key?.trim()) {
+    throw new Error("GEMINI_API_KEY is missing from environment and .env");
+  }
+  return key.trim();
+}
+
+async function encode(texts: string[], apiKey: string) {
+  return encodeTexts(texts, "RETRIEVAL_DOCUMENT", {
+    apiKey,
+    onRetry: ({ status, waitSeconds, attempt, maxAttempts }) =>
+      console.log(
+        `Gemini rate limited (HTTP ${status}). Waiting ${waitSeconds}s before retry ${attempt}/${maxAttempts}...`,
+      ),
+  });
 }
 
 type Database = ReturnType<typeof migrationDatabase>["db"];
@@ -76,31 +80,52 @@ async function run() {
   try {
     const stored = await db.select(fields).from(dishEmbeddings).where(version);
     const pending = planIndex(rows, stored, indexVersion);
-    const texts = [...new Set(pending.map((row) => row.text))];
+    const byTextRows = new Map<string, typeof pending>();
+    for (const row of pending) {
+      const group = byTextRows.get(row.text);
+      if (group) group.push(row);
+      else byTextRows.set(row.text, [row]);
+    }
+    const texts = [...byTextRows.keys()];
     console.log(
       `Reusing ${rows.length - pending.length} dishes. Encoding ${texts.length} distinct texts for ${pending.length} dishes.`,
     );
-    const vectors = texts.length ? encode(texts) : [];
-    const byText = new Map(texts.map((text, i) => [text, vectors[i]]));
 
-    const written = await db.transaction(async (tx) => {
-      await tx.execute(
-        sql`select pg_advisory_xact_lock(hashtext('twiggy.dish-index'))`,
-      );
-      const current = await tx
-        .select(fields)
-        .from(dishEmbeddings)
-        .where(version);
-      const changes = planIndex(rows, current, indexVersion);
-      await writeChanges(tx, changes, byText);
-      const verified = await tx
-        .select(fields)
-        .from(dishEmbeddings)
-        .where(version);
-      assert.equal(verified.length, rows.length);
-      assert.equal(planIndex(rows, verified, indexVersion).length, 0);
-      return changes.length;
-    });
+    let written = 0;
+    let encodedTexts = 0;
+    if (texts.length) {
+      const apiKey = readGeminiKey();
+      const totalBatches = Math.ceil(texts.length / BATCH_SIZE);
+      for (let offset = 0; offset < texts.length; offset += BATCH_SIZE) {
+        const batchIndex = offset / BATCH_SIZE + 1;
+        const slice = texts.slice(offset, offset + BATCH_SIZE);
+        const vectors = await encode(slice, apiKey);
+        const byText = new Map(slice.map((text, i) => [text, vectors[i]]));
+        const batchRows = slice.flatMap((text) => byTextRows.get(text) ?? []);
+        const batchWritten = await db.transaction(async (tx) => {
+          await tx.execute(
+            sql`select pg_advisory_xact_lock(hashtext('twiggy.dish-index'))`,
+          );
+          await writeChanges(tx, batchRows, byText);
+          return batchRows.length;
+        });
+        encodedTexts += slice.length;
+        written += batchWritten;
+        console.log(
+          `Saved batch ${batchIndex}/${totalBatches} (${encodedTexts}/${texts.length} texts, ${written}/${pending.length} dishes).`,
+        );
+        if (offset + BATCH_SIZE < texts.length) {
+          console.log(
+            `Pacing ${BATCH_PACE_MS / 1000}s before batch ${batchIndex + 1}/${totalBatches} to stay within Gemini free-tier limit...`,
+          );
+          await new Promise((resolve) => setTimeout(resolve, BATCH_PACE_MS));
+        }
+      }
+    }
+
+    const verified = await db.select(fields).from(dishEmbeddings).where(version);
+    assert.equal(verified.length, rows.length);
+    assert.equal(planIndex(rows, verified, indexVersion).length, 0);
     console.log(
       `Verified ${rows.length} matching dish IDs and hashes. Wrote ${written} rows.`,
     );
@@ -119,7 +144,7 @@ async function run() {
         changed.map((row) => row.dish_id),
         [sample.id],
       );
-      const [replacement] = encode([changed[0].text]);
+      const [replacement] = await encode([changed[0].text], readGeminiKey());
       const rollback = new Error("Rollback refresh probe");
       try {
         await db.transaction(async (tx) => {
@@ -169,8 +194,12 @@ run().catch((error: unknown) => {
     typeof code === "string" && /^[A-Z0-9_]{2,30}$/.test(code)
       ? ` (${code})`
       : "";
+  const safeMessage =
+    error instanceof Error && /^Gemini embedding /.test(error.message)
+      ? ` ${error.message}.`
+      : "";
   console.error(
-    `Dish indexing failed${suffix}. Check the pinned model cache, Python dependencies and database connection.`,
+    `Dish indexing failed${suffix}.${safeMessage} Check GEMINI_API_KEY and the database connection.`,
   );
   process.exitCode = 1;
 });

@@ -57,7 +57,7 @@ export async function serveMcp(
     },
     async (input) => {
       try {
-        const { results, routing } = await searchRestaurants(
+        const { results, retrieval } = await searchRestaurants(
           principal.userId,
           input,
         );
@@ -65,20 +65,20 @@ export async function serveMcp(
         const text = count
           ? `Found ${count} matching restaurant${count === 1 ? "" : "s"}.`
           : "No eligible restaurants matched your search.";
-        const vectorPending =
-          routing?.route === "semantic" || routing?.route === "mixed";
+        const degraded =
+          retrieval && "degraded" in retrieval && retrieval.degraded;
         return {
           content: [
             {
               type: "text",
-              text: vectorPending ? `${text} Showing keyword results.` : text,
+              text: degraded ? `${text} Showing keyword results.` : text,
             },
           ],
           structuredContent: results,
-          ...(routing
+          ...(retrieval
             ? {
                 _meta: {
-                  "twiggy/retrieval": { route: routing.route, source: "sql" },
+                  "twiggy/retrieval": retrieval,
                 },
               }
             : {}),

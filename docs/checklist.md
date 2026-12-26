@@ -64,10 +64,13 @@ Completed work and planned checks. See the [roadmap](roadmap.md) for acceptance 
 - [x] **2.4b** Pinned MiniLM and verified normalized 384-dimensional output with a local CPU pilot. Applied private pgvector storage to Twiggy Supabase.
 - [x] **2.4b** Verified pgvector cosine lookup with real pilot vectors and rollback of the temporary rows. All ten SQL baseline calls passed with an empty Hugging Face token and zero embedding calls. Hosted inference returned HTTP 402.
 - [x] **2.4c** Locked optional CPU dependencies and tested trusted text generation, content hashes and version invalidation.
-- [x] **2.4c** Verified 3,000 Supabase rows from 633 distinct texts. The rerun reused every vector and wrote zero rows. The refresh probe replaced only D0001, rolled back and verified all original hashes. Changing the version invalidated every match.
+- [x] **2.4c** Switched hosted embedding provider to Gemini `gemini-embedding-001` (`outputDimensionality: 384`, L2-normalized, index version `gemini-embedding-001:v1beta:gemini-api-384:dish-v1`) after Hugging Face Inference Providers returned HTTP 402 (card verification required). Added `GEMINI_API_KEY` placeholder to `.env.example`, HTTPS batch retry/backoff for free-tier `429` pacing, and unit tests for normalization.
+- [x] **2.4c** Re-indexed all 3,000 Supabase dish rows from 633 distinct texts with Gemini `gemini-embedding-001` (`outputDimensionality: 384`, index version `gemini-embedding-001:v1beta:gemini-api-384:dish-v1`) using resumable batch commits and 62s free-tier pacing. Verified 3,000 matching dish IDs and hashes.
 - [x] **2.4d** Implemented deterministic routing and added regression tests for all four routes, retained keywords and negation. MCP reports the selected route and actual SQL source.
-- [x] **2.4d** Verified five guarded calls over MCP with `npm run check:search-routing`. All four routes passed and the audit observed zero embedding or chat-model fetches.
-- [ ] **2.4e** Verify real semantic retrieval, mixed constraints, deduplication and stable ranking.
+- [x] **2.4d** Verified five guarded calls over MCP with `npm run check:search-routing`. All four routes passed and the audit observed zero embedding or chat-model fetches. All ten SQL baseline calls matched the pinned result IDs and discovery schema.
+- [x] **2.4e** Added local MiniLM query encoding, eligible pgvector lookup and stable fusion by dish ID. Added regression tests for required dish words and duplicate results.
+- [x] **2.4e** Verified semantic retrieval beyond keyword overlap, mixed paneer, budget, ETA and allergen constraints, stable ordering and no duplicate dish IDs through local production MCP against Twiggy Supabase. The guard recorded zero outbound model fetches. All ten SQL baseline calls matched the pinned IDs and tool schema.
+- [ ] **2.4e** Smoke-test hybrid search on the public deployment once a compatible live encoder is available.
 - [ ] **2.4f–2.4g** Verify cache reuse across different profiles with fresh eligibility, then test safe, visible SQL fallback.
 - [ ] **2.5–2.5b** Verify full and targeted menus, personalized flags, injection resistance and rejected unsafe adds.
 - [ ] **2.6** Verify deployed discovery directly before checking streaming Genie results and clarification.

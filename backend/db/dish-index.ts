@@ -5,7 +5,7 @@ import type { loadCatalogue } from "./catalogue";
 export const indexVersion = [
   embeddingModel.id,
   embeddingModel.revision,
-  "sentence-transformers-5.7.0-cpu",
+  "gemini-api-384",
   "dish-v1",
 ].join(":");
 

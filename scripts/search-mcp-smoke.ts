@@ -135,24 +135,52 @@ async function run() {
       const token = await provision(smokeProfile("Pune"));
       await discover(token);
       const cases = [
-        { route: "filter-only", input: { limit: 1 }, empty: false },
+        {
+          route: "filter-only",
+          source: "sql",
+          input: { limit: 1 },
+          empty: false,
+        },
         {
           route: "exact",
+          source: "sql",
           input: { query: "Paneer biryani under ₹300", max_total: 300 },
           empty: true,
         },
-        { route: "exact", input: { query: "Chaat Point 23" }, empty: false },
+        {
+          route: "exact",
+          source: "sql",
+          input: { query: "Chaat Point 23" },
+          empty: false,
+        },
         {
           route: "semantic",
-          input: { query: "Something comforting after work" },
-          empty: true,
+          source: "hybrid",
+          input: {
+            query: "Something comforting after work",
+            max_total: 300,
+            max_eta_minutes: 70,
+          },
+          empty: false,
         },
         {
           route: "mixed",
-          input: { query: "Comforting paneer dishes", max_total: 300 },
+          source: "hybrid",
+          input: {
+            query: "Comforting paneer dishes",
+            max_total: 300,
+            max_eta_minutes: 70,
+            exclude_allergens: ["soy"],
+          },
+          empty: false,
+        },
+        {
+          route: "mixed",
+          source: "sql",
+          input: { query: "Comforting paneer biryani", max_total: 300 },
           empty: true,
         },
-      ];
+      ] as const;
 
       for (const scenario of cases) {
         check = `hybrid ${scenario.route} routing`;
@@ -174,12 +202,47 @@ async function run() {
         );
         assert.deepEqual(response.result._meta?.["twiggy/retrieval"], {
           route: scenario.route,
-          source: "sql",
+          source: scenario.source,
         });
         const { restaurants } = searchResultsSchema.parse(
           response.result.structuredContent,
         );
         assert.equal(restaurants.length === 0, scenario.empty);
+        const ids = new Set<string>();
+        for (const restaurant of restaurants) {
+          const fixtureRestaurant = source.restaurants.find(
+            (row) => row.id === restaurant.id,
+          );
+          assert.ok(fixtureRestaurant?.is_open && restaurant.city === "Pune");
+          for (const dish of restaurant.dishes) {
+            assert.ok(!ids.has(dish.id));
+            ids.add(dish.id);
+            assert.ok(
+              dish.veg_type === "veg" && !dish.allergens.includes("peanut"),
+            );
+            if (scenario.source === "hybrid") {
+              assert.ok(dish.price <= 300 && dish.eta_minutes <= 70);
+              if (scenario.route === "mixed") {
+                assert.match(dish.name, /\bpaneer\b/i);
+                assert.ok(!dish.allergens.includes("soy"));
+              } else {
+                // The SQL baseline for this phrase is empty.
+                assert.ok(
+                  !`${dish.name} ${restaurant.name} ${restaurant.cuisine}`
+                    .toLowerCase()
+                    .includes("comforting"),
+                );
+              }
+            }
+          }
+        }
+        if (scenario.route === "mixed" && scenario.source === "hybrid") {
+          const repeat = await rpc(token, "tools/call", request);
+          assert.deepEqual(
+            repeat.result?.structuredContent,
+            response.result.structuredContent,
+          );
+        }
       }
       check = "routing fetch audit";
       const audit = readFileSync(auditPath, "utf8").split("\n");
@@ -189,7 +252,7 @@ async function run() {
       );
       assert.ok(!audit.includes("blocked-fetch"));
       console.log(
-        "MCP routing checks passed with zero embedding or chat-model fetches.",
+        "MCP hybrid checks passed with local MiniLM and no outbound model fetches.",
       );
       return;
     }
