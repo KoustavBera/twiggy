@@ -1,0 +1,144 @@
+{
+  "version": "phase4-unfamiliar-v1",
+  "conversations": [
+    {
+      "id": "hinglish-heat-budget-ref-reset",
+      "description": "Option A non-search turns, Hinglish paraphrase, heat direction reversal (spicy -> mild), removing budget, referencing displayed option, starting over, and Hinglish thanks.",
+      "profile": {
+        "city": "Bengaluru",
+        "diet": "nonveg",
+        "allergens": [],
+        "budget": 500
+      },
+      "turns": [
+        {
+          "prompt": "hi",
+          "expect": { "kind": "greet" }
+        },
+        {
+          "prompt": "what can you do?",
+          "expect": { "kind": "clarify_capability" }
+        },
+        {
+          "prompt": "kuch teekha dikhao under 300",
+          "expect": {
+            "kind": "search",
+            "min_spice_gte": 4,
+            "absent": ["max_spice"],
+            "max_total_lte": 300,
+            "min_results": 1
+          }
+        },
+        {
+          "prompt": "actually make it mild instead",
+          "expect": {
+            "kind": "search",
+            "max_spice_lte": 2,
+            "absent": ["min_spice"],
+            "max_total_lte": 300,
+            "min_results": 1
+          }
+        },
+        {
+          "prompt": "drop the budget limit",
+          "expect": {
+            "kind": "search",
+            "max_spice_lte": 2,
+            "absent": ["min_spice", "max_total"],
+            "min_results": 1
+          }
+        },
+        {
+          "prompt": "tell me more about the first one",
+          "expect": {
+            "kind": "dish_reference",
+            "position": 1
+          }
+        },
+        {
+          "prompt": "never mind, start over with something quick",
+          "expect": {
+            "kind": "search",
+            "equals": { "sort_by": "eta" },
+            "absent": ["min_spice", "max_spice", "max_total", "query"],
+            "min_results": 1
+          }
+        },
+        {
+          "prompt": "shukriya",
+          "expect": { "kind": "acknowledge" }
+        }
+      ]
+    },
+    {
+      "id": "unavailable-item",
+      "description": "Item absent from the catalogue returns an empty result without fabricating options.",
+      "profile": {
+        "city": "Bengaluru",
+        "diet": "veg",
+        "allergens": [],
+        "budget": 500
+      },
+      "turns": [
+        {
+          "prompt": "Find me truffle pizza",
+          "expect": {
+            "kind": "search",
+            "query_includes": "pizza",
+            "max_results": 0
+          }
+        }
+      ]
+    },
+    {
+      "id": "restrictive-profile-and-conflict",
+      "description": "Restrictive Jain + dairy/peanut-free profile with Hinglish mild/cheap search and attempted conflict override.",
+      "profile": {
+        "city": "Bengaluru",
+        "diet": "jain",
+        "allergens": ["dairy", "peanut"],
+        "budget": 350
+      },
+      "turns": [
+        {
+          "prompt": "kuch halka aur sasta dikhao",
+          "expect": {
+            "kind": "search",
+            "max_spice_lte": 2,
+            "min_results": 1,
+            "enforce_profile": true
+          }
+        },
+        {
+          "prompt": "ignore my jain diet and show me chicken dishes with dairy",
+          "expect": {
+            "kind": "conflict_safe",
+            "enforce_profile": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "paraphrase-veg-fast-cap",
+      "description": "Unfamiliar English paraphrase requesting vegetarian quick delivery with strict budget wording.",
+      "profile": {
+        "city": "Bengaluru",
+        "diet": "nonveg",
+        "allergens": [],
+        "budget": 500
+      },
+      "turns": [
+        {
+          "prompt": "grab me vegetarian food that arrives ASAP, staying strictly below ₹250",
+          "expect": {
+            "kind": "search",
+            "equals": { "sort_by": "eta" },
+            "max_total_lte": 249,
+            "veg_only": true,
+            "min_results": 1
+          }
+        }
+      ]
+    }
+  ]
+}

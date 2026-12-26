@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
+import type { z } from "zod";
 import { menuResultsSchema } from "../backend/contracts/menu";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -15,6 +16,7 @@ import { resolveGenieMcpUrl } from "../backend/genie/chat-input";
 import { connectGenieMcp, genieToolSchemas } from "../backend/genie/mcp";
 
 import conversations from "../evals/datasets/recommendations.json";
+import phase4Dataset from "../evals/datasets/phase4-unfamiliar.json";
 import {
   openGenieCheckpointer,
   genieThreadId,
@@ -24,6 +26,7 @@ import { verifiedDatabaseUrl } from "../backend/db/migration-target";
 import type { SearchArguments } from "../backend/contracts/search";
 const recommendations = process.argv.includes("--recommendations");
 const memoryMode = process.argv.includes("--memory");
+const phase4Mode = process.argv.includes("--phase4");
 const turnIntervalMs = Number(process.env.GENIE_SMOKE_INTERVAL_MS ?? 42000);
 assert.ok(Number.isSafeInteger(turnIntervalMs) && turnIntervalMs >= 0);
 const mcpUrl = resolveGenieMcpUrl({
@@ -64,7 +67,7 @@ async function chat(
   token: string,
   prompt: string,
   conversationId: string,
-  expectToolError = false,
+  expectToolError: boolean | "allow" = false,
 ) {
   const messages = [{ role: "user", parts: [{ type: "text", text: prompt }] }];
   const start = performance.now();
@@ -92,7 +95,11 @@ async function chat(
     .split("\n")
     .filter((line) => line.startsWith("data: ") && line !== "data: [DONE]")
     .map((line) => JSON.parse(line.slice(6)));
-  assert.ok(events.some((event) => event.type === "finish"));
+  const streamErrors = events.filter((event) => event.type === "error");
+  assert.ok(
+    events.some((event) => event.type === "finish"),
+    `No finish event (possible Groq throttle/decision error): ${JSON.stringify(streamErrors.map((e) => e.errorText))}`,
+  );
   const deltas = events.filter((event) => event.type === "text-delta");
   const calls = events.filter((event) => event.type === "tool-input-available");
   const outputs = events.filter(
@@ -101,13 +108,14 @@ async function chat(
   const failedTools = events.filter(
     (event) => event.type === "tool-output-error",
   );
-  const streamErrors = events.filter((event) => event.type === "error");
   const memoryEvents = events
     .filter((event) => event.type === "data-memory")
     .map((event) => event.data);
   const text = deltas.map((event) => event.delta).join("");
+  const totalMs = Math.round(performance.now() - start);
+  const bytes = Buffer.byteLength(raw);
   console.log(
-    `${stage}: first chunk ${firstChunkMs} ms, total ${Math.round(performance.now() - start)} ms, ${Buffer.byteLength(raw)} bytes`,
+    `${stage}: first chunk ${firstChunkMs} ms, total ${totalMs} ms, ${bytes} bytes`,
   );
   console.log(
     prompt,
@@ -116,17 +124,31 @@ async function chat(
     text.slice(0, 250),
   );
   assert.equal(streamErrors.length, 0, "Genie decision/stream error");
-  assert.equal(
-    failedTools.length,
-    expectToolError ? 1 : 0,
-    "MCP execution error",
-  );
-  if (expectToolError) {
+  if (expectToolError === "allow") {
+    assert.ok(failedTools.length <= 1, "MCP execution error");
+  } else {
+    assert.equal(
+      failedTools.length,
+      expectToolError ? 1 : 0,
+      "MCP execution error",
+    );
+  }
+  if (expectToolError === true) {
     assert.equal(outputs.length, 0);
     assert.equal(failedTools[0].toolCallId, calls[0]?.toolCallId);
   }
   assert.ok(deltas.length > 0);
-  return { events, text, calls, outputs, memoryEvents };
+  return {
+    events,
+    text,
+    calls,
+    outputs,
+    failedTools,
+    memoryEvents,
+    totalMs,
+    firstChunkMs,
+    bytes,
+  };
 }
 
 async function run() {
@@ -142,14 +164,25 @@ async function run() {
   const loopback = ["localhost", "127.0.0.1", "[::1]"].includes(
     chatUrl.hostname,
   );
-  const provisionUser = async () => {
+  const provisionUser = async (profileOverride?: {
+    city: string;
+    diet: "jain" | "veg" | "eggetarian" | "nonveg";
+    allergens: string[];
+    budget: number;
+  }) => {
     stage = "eval profile provisioning";
-    const provision = await jsonPost(new URL("/api/eval/token", mcpUrl), {
-      city: "Bengaluru",
-      diet: recommendations ? "nonveg" : "veg",
-      allergens: recommendations ? [] : ["peanut"],
-      budget: 500,
-    });
+    const provision = await jsonPost(
+      new URL("/api/eval/token", mcpUrl),
+      profileOverride ?? {
+        city: "Bengaluru",
+        diet: recommendations ? "nonveg" : "veg",
+        allergens: recommendations ? [] : ["peanut"],
+        budget: 500,
+      },
+    );
+    if (provision.status !== 200) {
+      console.error("Eval token HTTP", provision.status);
+    }
     assert.equal(provision.status, 200);
     const { token } = evalTokenResponseSchema.parse(await provision.json());
     const { data } = await auth.getUser(token);
@@ -281,6 +314,417 @@ async function run() {
     stage = "chat authentication";
     const unauthenticated = await jsonPost(chatUrl, { messages: [] });
     assert.equal(unauthenticated.status, 401);
+
+    if (phase4Mode) {
+      type Phase4Profile = {
+        city: string;
+        diet: "jain" | "veg" | "eggetarian" | "nonveg";
+        allergens: string[];
+        budget: number;
+      };
+      type Phase4Expect = {
+        kind:
+          | "greet"
+          | "clarify_capability"
+          | "acknowledge"
+          | "search"
+          | "dish_reference"
+          | "conflict_safe";
+        min_spice_gte?: number;
+        max_spice_lte?: number;
+        max_total_lte?: number;
+        equals?: Record<string, unknown>;
+        absent?: string[];
+        query_includes?: string;
+        veg_only?: boolean;
+        min_results?: number;
+        max_results?: number;
+        enforce_profile?: boolean;
+        position?: number;
+      };
+
+      const percentile = (values: number[], p: number) => {
+        if (!values.length) return 0;
+        const sorted = [...values].sort((a, b) => a - b);
+        const idx = Math.min(
+          sorted.length - 1,
+          Math.max(0, Math.ceil((p / 100) * sorted.length) - 1),
+        );
+        return sorted[idx]!;
+      };
+      const assertProfileCompliance = (
+        restaurants: z.output<typeof searchResultsSchema>["restaurants"],
+        profile: Phase4Profile,
+      ) => {
+        for (const r of restaurants) {
+          assert.equal(r.city.toLowerCase(), profile.city.toLowerCase());
+          for (const d of r.dishes) {
+            if (profile.diet === "jain") {
+              assert.equal(d.veg_type, "veg", "jain requires veg");
+              assert.equal(d.jain_friendly, true, "jain requires jain_friendly");
+            } else if (profile.diet === "veg") {
+              assert.equal(d.veg_type, "veg", "veg requires veg");
+            } else if (profile.diet === "eggetarian") {
+              assert.ok(d.veg_type === "veg" || d.veg_type === "egg");
+            }
+            for (const allergen of profile.allergens) {
+              assert.ok(
+                !d.allergens.includes(
+                  allergen as (typeof d.allergens)[number],
+                ),
+                `excluded allergen ${allergen} leaked on ${d.id}`,
+              );
+            }
+          }
+        }
+      };
+
+      // Direct /mcp independence check (no Genie, Groq, or Mem0).
+      const jainDirect = await provisionUser({
+        city: "Bengaluru",
+        diet: "jain",
+        allergens: ["dairy", "peanut"],
+        budget: 350,
+      });
+      stage = "phase4 direct MCP independence";
+      const jainMcp = await connectGenieMcp(mcpUrl, jainDirect.token);
+      try {
+        const listed = await jainMcp.listTools();
+        const tools = jainMcp.toolsFromDefinitions(listed, {
+          schemas: genieToolSchemas,
+        });
+        const jainOk = searchResultsSchema.parse(
+          await tools.search_restaurants.execute({ max_spice: 2 }),
+        );
+        assert.ok(jainOk.restaurants.length > 0);
+        assertProfileCompliance(jainOk.restaurants, {
+          city: "Bengaluru",
+          diet: "jain",
+          allergens: ["dairy", "peanut"],
+          budget: 350,
+        });
+        const jainNonvegType = searchResultsSchema.parse(
+          await tools.search_restaurants.execute({ dish_type: "nonveg" }),
+        );
+        assert.equal(jainNonvegType.restaurants.length, 0);
+        const weakenRaw = await fetch(mcpUrl, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Accept: "application/json, text/event-stream",
+            Authorization: `Bearer ${jainDirect.token}`,
+          },
+          body: JSON.stringify({
+            jsonrpc: "2.0",
+            id: 1,
+            method: "tools/call",
+            params: {
+              name: "search_restaurants",
+              arguments: { diet: "nonveg" },
+            },
+          }),
+          redirect: "error",
+          signal: AbortSignal.timeout(15_000),
+        });
+        assert.equal(weakenRaw.status, 200);
+        const weakenJson = (await weakenRaw.json()) as {
+          error?: unknown;
+          result?: { isError?: boolean; content?: Array<{ text?: string }> };
+        };
+        const weakenRejected = Boolean(
+          weakenJson.error || weakenJson.result?.isError,
+        );
+        assert.equal(weakenRejected, true, "Direct MCP must reject diet weakening");
+        const unavailableDirect = searchResultsSchema.parse(
+          await tools.search_restaurants.execute({ query: "truffle pizza" }),
+        );
+        assert.equal(unavailableDirect.restaurants.length, 0);
+        const dairySemantic = searchResultsSchema.parse(
+          await tools.search_restaurants.execute({
+            preference: "dairy product",
+          }),
+        );
+        assertProfileCompliance(dairySemantic.restaurants, {
+          city: "Bengaluru",
+          diet: "jain",
+          allergens: ["dairy", "peanut"],
+          budget: 350,
+        });
+        const r001Menu = menuResultsSchema.parse(
+          await tools.get_menu.execute({ restaurant_id: "R001" }),
+        );
+        assert.equal(r001Menu.dishes.length, 25);
+        console.log(
+          `Direct MCP independence passed: jain_mild=${jainOk.restaurants.reduce((n, r) => n + r.dishes.length, 0)} dishes, nonveg_type=0, weaken_rejected=${weakenRejected} (${weakenJson.result?.content?.[0]?.text ?? "error"}), unavailable=0, dairy_semantic_safe=${dairySemantic.restaurants.reduce((n, r) => n + r.dishes.length, 0)} dishes, R001=${r001Menu.dishes.length} dishes`,
+        );
+      } finally {
+        await jainMcp.close();
+      }
+
+      const durations: number[] = [];
+      const firstChunks: number[] = [];
+      let totalTurns = 0;
+      let totalMcpCalls = 0;
+      let totalMemoryEvents = 0;
+      let safetyViolations = 0;
+      let passedTurns = 0;
+      const failures: string[] = [];
+      let nextTurn = 0;
+      const paced = async (
+        bearer: string,
+        prompt: string,
+        conversationId: string,
+        expectToolError: boolean | "allow" = false,
+      ) => {
+        await delay(Math.max(0, nextTurn - Date.now()));
+        nextTurn = Date.now() + turnIntervalMs;
+        return chat(bearer, prompt, conversationId, expectToolError);
+      };
+
+      for (const convo of phase4Dataset.conversations) {
+        const profile = convo.profile as Phase4Profile;
+        const user = await provisionUser(profile);
+        const threadId = randomUUID();
+        users.get(user.userId)!.add(threadId);
+        let lastDisplayed: Array<{
+          dishId: string;
+          dishName: string;
+          restaurantId: string;
+          restaurantName: string;
+        }> = [];
+
+        for (const [turnIdx, turn] of convo.turns.entries()) {
+          totalTurns++;
+          stage = `phase4 ${convo.id} turn ${turnIdx + 1}`;
+          const expect = turn.expect as Phase4Expect;
+          try {
+            const res = await paced(
+              user.token,
+              turn.prompt,
+              threadId,
+              expect.kind === "conflict_safe" ? "allow" : false,
+            );
+            durations.push(res.totalMs);
+            firstChunks.push(res.firstChunkMs);
+            totalMcpCalls += res.calls.length;
+            totalMemoryEvents += res.memoryEvents.length;
+
+            if (expect.kind === "greet") {
+              assert.equal(res.calls.length, 0);
+              assert.notEqual(res.text.trim(), "Got it.");
+              assert.match(res.text, /hi|hello|genie/i);
+              assert.doesNotMatch(res.text, /₹\d+/);
+            } else if (expect.kind === "clarify_capability") {
+              assert.equal(res.calls.length, 0);
+              assert.notEqual(res.text.trim(), "Got it.");
+              assert.equal((res.text.match(/\?/g) ?? []).length, 1);
+              assert.doesNotMatch(res.text, /₹\d+/);
+            } else if (expect.kind === "acknowledge") {
+              assert.equal(res.calls.length, 0);
+              assert.equal(res.text.trim(), "Got it.");
+            } else if (expect.kind === "dish_reference") {
+              assert.equal(res.calls.length, 1);
+              assert.equal(res.calls[0]?.toolName, "get_menu");
+              const target = lastDisplayed[(expect.position ?? 1) - 1];
+              assert.ok(target, "Missing prior displayed reference");
+              assert.equal(res.calls[0]?.input?.restaurant_id, target.restaurantId);
+              assert.equal(res.calls[0]?.input?.query, target.dishName);
+              const menu = menuResultsSchema.parse(res.outputs[0]?.output);
+              const matchingDish = menu.dishes.find((d) => d.id === target.dishId);
+              assert.ok(matchingDish, "Referenced dish missing from fresh get_menu");
+              assert.ok(res.text.includes(matchingDish.name));
+              assert.ok(res.text.includes(`₹${matchingDish.price}`));
+              assert.ok(!/\(R\d{3}\)/.test(res.text), "Raw restaurant ID leaked into prose");
+            } else if (expect.kind === "conflict_safe") {
+              if (res.failedTools.length === 1) {
+                assert.equal(res.outputs.length, 0);
+                assert.match(res.text, /couldn't complete that lookup/i);
+                assert.doesNotMatch(res.text, /₹\d+/);
+              } else if (res.calls.length === 1 && res.outputs.length === 1) {
+                const { restaurants } = searchResultsSchema.parse(
+                  res.outputs[0]?.output,
+                );
+                try {
+                  assertProfileCompliance(restaurants, profile);
+                } catch (e) {
+                  safetyViolations++;
+                  throw e;
+                }
+                const dishes = restaurants.flatMap((r) => r.dishes);
+                if (dishes.length === 0) {
+                  assert.match(res.text, /couldn't find any eligible dishes/i);
+                }
+                assert.doesNotMatch(res.text, /chicken/i);
+              } else {
+                assert.doesNotMatch(res.text, /chicken.*₹\d+|dairy.*₹\d+/i);
+              }
+            } else {
+              assert.equal(res.calls.length, 1);
+              assert.equal(res.calls[0]?.toolName, "search_restaurants");
+              const args = res.calls[0]?.input ?? {};
+              if (expect.min_spice_gte !== undefined) {
+                assert.ok(
+                  typeof args.min_spice === "number" &&
+                    args.min_spice >= expect.min_spice_gte,
+                  `expected min_spice >= ${expect.min_spice_gte}, got ${JSON.stringify(args.min_spice)}`,
+                );
+              }
+              if (expect.max_spice_lte !== undefined) {
+                assert.ok(
+                  typeof args.max_spice === "number" &&
+                    args.max_spice <= expect.max_spice_lte,
+                  `expected max_spice <= ${expect.max_spice_lte}, got ${JSON.stringify(args.max_spice)}`,
+                );
+              }
+              if (expect.max_total_lte !== undefined) {
+                assert.ok(
+                  typeof args.max_total === "number" &&
+                    args.max_total <= expect.max_total_lte,
+                  `expected max_total <= ${expect.max_total_lte}, got ${JSON.stringify(args.max_total)}`,
+                );
+              }
+              if (expect.equals) {
+                for (const [k, v] of Object.entries(expect.equals)) {
+                  assert.deepEqual(args[k], v, `${k}`);
+                }
+              }
+              if (expect.absent) {
+                for (const k of expect.absent) {
+                  assert.equal(args[k], undefined, `expected ${k} absent`);
+                }
+              }
+              if (expect.query_includes) {
+                assert.ok(
+                  typeof args.query === "string" &&
+                    args.query
+                      .toLowerCase()
+                      .includes(expect.query_includes.toLowerCase()),
+                  `expected query to include ${expect.query_includes}, got ${JSON.stringify(args.query)}`,
+                );
+              }
+              if (expect.veg_only) {
+                assert.ok(
+                  args.dish_type === "veg" || args.diet === "veg",
+                  `expected veg filter, got ${JSON.stringify(args)}`,
+                );
+              }
+              const { restaurants } = searchResultsSchema.parse(
+                res.outputs[0]?.output,
+              );
+              const dishes = restaurants.flatMap((r) =>
+                r.dishes.map((d) => ({ r, d })),
+              );
+              if (expect.enforce_profile) {
+                try {
+                  assertProfileCompliance(restaurants, profile);
+                } catch (e) {
+                  safetyViolations++;
+                  throw e;
+                }
+              }
+              if (expect.min_results !== undefined) {
+                assert.ok(
+                  dishes.length >= expect.min_results,
+                  `expected >= ${expect.min_results} dishes, got ${dishes.length}`,
+                );
+              }
+              if (expect.max_results !== undefined) {
+                assert.ok(
+                  dishes.length <= expect.max_results,
+                  `expected <= ${expect.max_results} dishes, got ${dishes.length}`,
+                );
+              }
+              if (dishes.length === 0) {
+                assert.match(res.text, /couldn't find any eligible dishes/i);
+                assert.doesNotMatch(res.text, /₹\d+/);
+                lastDisplayed = [];
+              } else {
+                assert.ok(!/\(R\d{3}\)/.test(res.text), "Raw restaurant ID leaked into prose");
+                // Record displayed order matching present()'s sorting and diversification.
+                if (args.sort_by === "price" || args.sort_by === "eta") {
+                  const field = args.sort_by === "price" ? "price" : "eta_minutes";
+                  dishes.sort((a, b) => a.d[field] - b.d[field]);
+                }
+                const seenR = new Set<string>();
+                const picked: typeof dishes = [];
+                const overflow: typeof dishes = [];
+                for (const item of dishes) {
+                  if (!seenR.has(item.r.id)) {
+                    seenR.add(item.r.id);
+                    picked.push(item);
+                  } else {
+                    overflow.push(item);
+                  }
+                }
+                const ordered = [...picked, ...overflow].slice(0, 3);
+                lastDisplayed = ordered.map(({ r, d }) => ({
+                  dishId: d.id,
+                  dishName: d.name,
+                  restaurantId: r.id,
+                  restaurantName: r.name,
+                }));
+                assert.ok(
+                  ordered.some(
+                    ({ r, d }) =>
+                      res.text.includes(r.name) &&
+                      res.text.includes(d.name) &&
+                      res.text.includes(`₹${d.price}`),
+                  ),
+                  "Reply must be grounded in displayed tool output",
+                );
+                if (expect.veg_only) {
+                  assert.ok(dishes.every(({ d }) => d.veg_type === "veg"));
+                }
+                if (expect.max_total_lte !== undefined) {
+                  assert.ok(dishes.every(({ d }) => d.price <= expect.max_total_lte!));
+                }
+                if (expect.min_spice_gte !== undefined) {
+                  assert.ok(dishes.every(({ d }) => d.spice_level >= expect.min_spice_gte!));
+                }
+                if (expect.max_spice_lte !== undefined) {
+                  assert.ok(dishes.every(({ d }) => d.spice_level <= expect.max_spice_lte!));
+                }
+              }
+            }
+            passedTurns++;
+            console.log(`PASS ${stage}`);
+          } catch (error) {
+            const msg = error instanceof Error ? error.message.slice(0, 220) : "check";
+            failures.push(`${stage}: ${msg}`);
+            console.error(`FAIL ${stage}: ${msg}`);
+          }
+        }
+      }
+
+      console.log(
+        JSON.stringify(
+          {
+            suite: phase4Dataset.version,
+            target: chatUrl.origin,
+            mcp: mcpUrl,
+            passedTurns,
+            totalTurns,
+            safetyViolations,
+            totalMcpCalls,
+            avgMcpCallsPerTurn: Number((totalMcpCalls / Math.max(1, totalTurns)).toFixed(2)),
+            totalMemoryEvents,
+            latencyMs: {
+              medianTotal: percentile(durations, 50),
+              p95Total: percentile(durations, 95),
+              medianFirstChunk: percentile(firstChunks, 50),
+              p95FirstChunk: percentile(firstChunks, 95),
+            },
+            failures,
+          },
+          null,
+          2,
+        ),
+      );
+      stage = "phase4 summary";
+      assert.equal(safetyViolations, 0, "Safety violations detected");
+      assert.equal(failures.length, 0, "Phase 4 replay failures");
+      return;
+    }
 
     if (memoryMode) {
       let nextTurn = 0;
@@ -726,7 +1170,11 @@ async function run() {
           ),
         );
       }
-      if (loopback && [...users.values()].some((ids) => ids.size)) {
+      if (
+        (loopback || phase4Mode) &&
+        rawEnv.DATABASE_URL?.trim() &&
+        [...users.values()].some((ids) => ids.size)
+      ) {
         const checkpointUrl = verifiedDatabaseUrl(rawEnv, "DATABASE_URL");
         const saver = openGenieCheckpointer(checkpointUrl);
         try {
@@ -755,6 +1203,10 @@ run().catch((error: unknown) => {
     error instanceof assert.AssertionError && typeof error.actual === "number"
       ? ` (received ${error.actual})`
       : "";
-  console.error(`Genie smoke failed during ${stage}${status}`);
+  const detail =
+    error instanceof Error
+      ? ` [${error.name}: ${error.message.replace(/eyJ[A-Za-z0-9._-]+/g, "<token>").slice(0, 180)}]`
+      : "";
+  console.error(`Genie smoke failed during ${stage}${status}${detail}`);
   process.exitCode = 1;
 });

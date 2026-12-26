@@ -8,7 +8,7 @@ Guidance for AI coding agents and contributors working in **Twiggy Genie**. Keep
 2. Run `make doctor` for tool versions and file presence. On a fresh checkout run `make setup`. After dependency changes run `make install`. Neither requires activating a shell environment.
 3. Use one root Next.js package and npm lockfile. Keep the web app, API and MCP in one Node process. Run `make dev` once the root package exists.
 4. Add a failing regression test for the behavior under change, implement the smallest fix, then run the targeted test and `make ci`. For app changes also run `make build`. Report what ran, what was unavailable and any remaining gate failures.
-5. Use direct MCP calls before Genie for commerce changes. The offline suite cannot establish deployed auth, isolation, checkout safety or agent quality. A runner reporting an unimplemented mode is a blocker for that gate.
+5. **Default to direct `/mcp` testing (no Groq calls).** Verify all commerce, auth, isolation, filter, hybrid-retrieval, menu, cart, checkout, and regression checks directly against `/mcp` (or offline unit tests). Do **not** invoke the free-tier Groq API for routine testing because its quota can be exhausted. Run live Groq-backed Genie replays only when the user explicitly requests one or for final M4/M6 release evals (with rate-limit pacing), and never claim a direct `/mcp` check verified Genie LLM behavior. The offline suite cannot establish deployed auth, isolation, checkout safety or agent quality. A runner reporting an unimplemented mode is a blocker for that gate.
 
 ### Python and credentials
 
@@ -79,6 +79,7 @@ See [docs/adr/](docs/adr/) for architecture decision records (to be added as dec
 
 ## 5. Testing & Evaluation Guidelines
 
+- **Direct `/mcp` first — avoid burning Groq free-tier quota:** For all development, verification, and regression testing, agents must call `/mcp` directly (with no LLM or Mem0 dependency) plus offline unit tests. Only run live Groq-backed Genie checks when explicitly requested by the user or at final M4/M6 eval gates, paced to respect Groq's free-tier limits (e.g., `GENIE_SMOKE_INTERVAL_MS=42000`). Report direct `/mcp` verification and live Genie verification separately.
 - **Zero safety violations is a hard release gate** before speed or cost optimization.
 - **Direct MCP contract tests (`tests/`, no LLM):** Test auth rejection, user isolation, all 4 diets, all 7 allergens, closed restaurants, prompt injection, ₹2,000 vs ₹2,001 boundary, expired/stale/reused/cross-user confirmations, concurrent `place_order` retries, and all 5 delivery stages.
 - **Genie end-to-end evals (`evals/runner.py`):** Exercise live `/mcp` + configured model with fresh profiles. Cover at least 25 supplied intents (target all 40 across all 13 distinct texts) plus supplemental cases in `evals/datasets/`. Verify ask-vs-act behavior (e.g., standalone `"make it two"` prompts one focused clarification).
