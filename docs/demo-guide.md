@@ -88,4 +88,5 @@ Genie uses a compiled LangGraph.js graph ([ADR 008](adr/008-genie-orchestration.
 
 ## 5. Evaluation references
 
-See the [README evaluation section](../README.md#evaluation-results) for the separate supplied M6 baseline (`23/25`, `0` safety violations), pending supplemental suite (`S01`–`S05`), model-free Gate 2.10 retrieval comparison (`9/9` per mode), and known limitations.
+- **Separate E2E & retrieval metrics:** [README evaluation section](../README.md#evaluation-results) — supplied first-turn M6 baseline (`23/25`, `0` safety violations), pending supplemental suite (`S01`–`S05`, **21 turns**), Gate 4.7 held-out retrieval (`19/49 → 40/49`, semantic top-3 `+61.76 pp`, p95 latency `+87.18%` task / `+92.25%` tool — open target), and Gate 2.10 baseline (`9/9` per mode).
+- **Detailed handoff notes:** [Gate 4.7 retrieval](gate-4-7-retrieval.md) · [Gate 4.2g mixed-menu comparison](gate-4-agent-d.md) (external `qwen/qwen3.8-27b` attempted `add_to_cart` on closed `R013` in `MM05`, reinforcing ADR 002) · [Agent B E2E integrity](gate-5-agent-b.md) · [Agent E runner CLI](gate-5-agent-e.md).

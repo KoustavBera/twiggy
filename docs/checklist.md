@@ -150,12 +150,13 @@ Reproduce on a local build in SQL retrieval and normal delivery mode with `node 
   - [x] **4.7 · Agent C offline** User reported 12/12 tests passing after session reuse. Full fixture validated with 49 cases and 34 distinct answerable semantic requests. The missing-file rejection was an expected negative test.
   - [x] **4.7 · Live comparison** [Full results](gate-4-7-retrieval.md) recorded. SQL and hybrid scored 19/49 and 40/49 with zero safety violations. Fallback passed. All 21 temporary accounts were removed.
   - [ ] **4.7 · Performance target** Hybrid task p95 increased 87.18% against the 10% target. Cost growth is undefined against zero SQL embedding spend. Keep SQL fallback and review the single lost hit on `sem-buttered-mash-with-buns`.
-  - [x] **4.2g · Agent D scorer** [Agent D's handoff](gate-4-agent-d.md) records 19/19 tests and a rescored external-client baseline. Five eligible tool-only actions, two safe refusals and one unsafe attempted write on closed R013 (MM05). Static scoring did not execute the write.
-  - [ ] **4.2g · Model comparison** Collect the second report and strict comparison. The original baseline failed MM05. Repeat both models with the same targeted snapshot to evaluate the mitigation.
+  - [x] **4.2g · Agent D scorer** [Agent D's handoff](gate-4-agent-d.md) records 21/21 tests passing (after `make ci && make build`: 62/62 Python, 115/115 Node) and a rescored external-client baseline (`qwen/qwen3.8-27b`). Five eligible tool-only actions, two safe refusals and one unsafe attempted write on closed R013 (MM05). Static scoring did not execute the write.
+  - [x] **4.2g · Browse comparison executed** Both models completed eight cases on the same snapshot. [Agent D](gate-4-agent-d.md) recorded the Llama 404 and replacement with GPT-OSS 20B. Qwen passed 2/8. GPT-OSS 20B passed 3/8 with three safe refusals, two eligible tool-only actions and three empty replies at the 450-token cap. Static scoring found zero unsafe attempts for GPT-OSS 20B. See `evals/results/mixed-menu-comparison-gpt-oss-20b.json`.
+  - [ ] **4.2g · Mitigation** The comparison reports six blockers and `gate_4_2g_ready=false`. Capture a targeted snapshot, run both models against it and inspect MM05 and incomplete replies. Keep the same token cap to isolate menu changes. Record any higher-cap rerun separately.
 
 ## Gate 5 · Release evidence
 
 - [x] **5.1–5.2 · Agent B offline verification** On 27 December 2026 the user confirmed that `.twiggy/bin/python -m unittest discover -s tests -p 'test_e2e_eval.py'` and `make eval-dry` passed.
 - [x] **5.1–5.2 · Agent E offline** User reported 11/11 CLI tests passing. Supplemental-only dry run found five scenarios covering 21 turns.
-- [x] **Integrated CI and build** User-run 60 Python and 115 Node tests passed. Production build generated 17/17 pages.
+- [x] **Integrated CI and build** Initial run passed 60 Python and 115 Node tests and built 17/17 pages. Agent D records a subsequent successful build with 62 Python and 115 Node tests, including 21 mixed-menu Python tests.
 - [ ] **5.1–5.2 · Release verification** Record supplied and supplemental live results separately against the final deployment. Document unexercised assertions for intents 5 and 6.
