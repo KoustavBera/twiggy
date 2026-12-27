@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { cartSnapshotSchema } from "./gate1";
 
 export const placeOrderArgumentsSchema = z.strictObject({
   confirmation_id: z
@@ -43,3 +44,50 @@ export const placeOrderOutputSchema = z
     expires_at: additionalApprovalSchema.shape.expires_at.optional(),
   })
   .refine((result) => placeOrderResultSchema.safeParse(result).success);
+
+export const orderLookupSchema = z.strictObject({ order_id: z.uuid() });
+
+export const orderTrackingSchema = z.strictObject({
+  order_id: z.uuid(),
+  status: z.enum([
+    "PLACED",
+    "ACCEPTED",
+    "PREPARING",
+    "OUT_FOR_DELIVERY",
+    "DELIVERED",
+    "CANCELLED",
+  ]),
+  progress_percent: z.int().min(0).max(100),
+  remaining_seconds: z.int().nonnegative(),
+  eta_minutes: z.int().nonnegative(),
+  expected_delivery_at: z.iso.datetime(),
+  cancelled_at: z.iso.datetime().nullable(),
+  accelerated: z.boolean(),
+  can_cancel: z.boolean(),
+});
+
+export const orderHistoryArgumentsSchema = z.strictObject({
+  limit: z
+    .int()
+    .min(1)
+    .max(50)
+    .default(10)
+    .describe("Maximum recent orders to return, default 10"),
+});
+
+export const orderHistorySchema = z.strictObject({
+  orders: z
+    .array(
+      z.strictObject({
+        order_id: orderLookupSchema.shape.order_id,
+        placed_at: z.iso.datetime(),
+        restaurant: cartSnapshotSchema.shape.restaurant.unwrap(),
+        items: cartSnapshotSchema.shape.items,
+        total: placedOrderSchema.shape.total,
+        status: orderTrackingSchema.shape.status,
+      }),
+    )
+    .max(50),
+});
+
+export type OrderTracking = z.infer<typeof orderTrackingSchema>;

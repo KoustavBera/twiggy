@@ -89,6 +89,8 @@ export const orders = privateSchema.table(
       .references(() => orderPreviews.confirmationId),
     quote: jsonb().$type<StoredOrderQuote>().notNull(),
     placedAt: timestamp("placed_at", { withTimezone: true }).notNull(),
+    cancelledAt: timestamp("cancelled_at", { withTimezone: true }),
+    accelerated: boolean().notNull().default(false),
     expectedDeliveryAt: timestamp("expected_delivery_at", {
       withTimezone: true,
     }).notNull(),

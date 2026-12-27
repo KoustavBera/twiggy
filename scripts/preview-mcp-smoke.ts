@@ -1,3 +1,5 @@
+import { searchResultsSchema } from "../backend/contracts/search";
+import { menuResultsSchema } from "../backend/contracts/menu";
 import assert from "node:assert/strict";
 import { randomInt, randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -18,6 +20,8 @@ import {
 } from "../backend/contracts/preview";
 import {
   additionalApprovalSchema,
+  orderTrackingSchema,
+  orderHistorySchema,
   placedOrderSchema,
 } from "../backend/contracts/order";
 import { migrationDatabase } from "../backend/db/migration-target";
@@ -249,6 +253,343 @@ async function run() {
       });
     });
     seededCatalogue = true;
+    if (process.argv.includes("--history")) {
+      step = "local eight-tool replay and history";
+      const names = [
+        "search_restaurants",
+        "get_menu",
+        "view_cart",
+        "add_to_cart",
+        "preview_order",
+        "place_order",
+        "track_order",
+        "cancel_order",
+        "update_cart",
+        "get_order_history",
+      ];
+      for (const name of names)
+        assert.ok(
+          result.tools.some((tool: { name: string }) => tool.name === name),
+        );
+      async function invoke(token: string, name: string, args: object = {}) {
+        const response = await post(
+          endpoint,
+          {
+            jsonrpc: "2.0",
+            id: 23,
+            method: "tools/call",
+            params: { name, arguments: args },
+          },
+          token,
+        );
+        assert.equal(response.status, 200);
+        const { result } = await response.json();
+        assert.ok(
+          result && !result.isError,
+          "Expected successful MCP tool result",
+        );
+        return result.structuredContent;
+      }
+      const history = async (token: string, args: object = {}) =>
+        orderHistorySchema.parse(await invoke(token, "get_order_history", args))
+          .orders;
+      assert.deepEqual(await history(owner.token), []);
+      assert.deepEqual(await history(other.token), []);
+      const search = searchResultsSchema.parse(
+        await invoke(owner.token, "search_restaurants", {
+          query: "Preview test dish",
+        }),
+      );
+      assert.ok(
+        search.restaurants.some(
+          (item) =>
+            item.id === restaurantId &&
+            item.dishes.some((dish) => dish.id === dishId),
+        ),
+      );
+      const menu = menuResultsSchema.parse(
+        await invoke(owner.token, "get_menu", { restaurant_id: restaurantId }),
+      );
+      assert.ok(
+        menu.dishes.some((dish) => dish.id === dishId && dish.eligible),
+      );
+      assert.deepEqual(
+        cartSnapshotSchema.parse(await invoke(owner.token, "view_cart")).items,
+        [],
+      );
+
+      async function checkout(token: string, edit = false) {
+        const cart = cartSnapshotSchema.parse(
+          await invoke(token, "add_to_cart", { dish_id: dishId, quantity: 1 }),
+        );
+        if (edit) {
+          const updated = cartSnapshotSchema.parse(
+            await invoke(token, "update_cart", {
+              action: "set_quantity",
+              dish_id: dishId,
+              quantity: 1,
+            }),
+          );
+          assert.equal(updated.revision, cart.revision + 1);
+        }
+        const quote = orderPreviewSchema.parse(
+          await invoke(token, "preview_order"),
+        );
+        const receipt = placedOrderSchema.parse(
+          await invoke(token, "place_order", {
+            confirmation_id: quote.confirmation_id,
+          }),
+        );
+        return receipt.order_id;
+      }
+      const delivered = await checkout(owner.token, true);
+      const cancelled = await checkout(owner.token);
+      assert.deepEqual(await history(other.token), []);
+      const otherOrder = await checkout(other.token);
+      const expected = new Map([
+        [delivered, "DELIVERED"],
+        [cancelled, "CANCELLED"],
+      ]);
+      const clock = Date.now();
+      const initial = await history(owner.token);
+      assert.deepEqual(
+        initial.map((order) => order.order_id),
+        [cancelled, delivered],
+      );
+      await db
+        .update(orders)
+        .set({
+          placedAt: new Date(clock - 120000),
+          expectedDeliveryAt: new Date(clock - 60000),
+        })
+        .where(and(eq(orders.userId, owner.userId), eq(orders.id, delivered)));
+      const done = orderTrackingSchema.parse(
+        await invoke(owner.token, "track_order", { order_id: delivered }),
+      );
+      assert.equal(done.status, "DELIVERED");
+      const stopped = orderTrackingSchema.parse(
+        await invoke(owner.token, "cancel_order", { order_id: cancelled }),
+      );
+      assert.equal(stopped.status, "CANCELLED");
+      assert.deepEqual(
+        (await history(other.token)).map((order) => order.order_id),
+        [otherOrder],
+      );
+
+      // PostgreSQL breaks timestamp ties by descending UUID.
+      await db
+        .update(orders)
+        .set({ placedAt: new Date(clock - 180000) })
+        .where(eq(orders.userId, owner.userId));
+      const tied = await history(owner.token);
+      assert.deepEqual(
+        tied.map((order) => order.order_id),
+        [delivered, cancelled].sort().reverse(),
+      );
+      for (const summary of tied) {
+        assert.equal(summary.status, expected.get(summary.order_id));
+        assert.equal(summary.restaurant.id, restaurantId);
+        assert.equal(summary.items[0].dish_id, dishId);
+        assert.equal(summary.total, 2000);
+      }
+      assert.deepEqual(
+        await history(owner.token, { limit: 1 }),
+        tied.slice(0, 1),
+      );
+      assert.deepEqual(await history(owner.token), tied);
+      for (const args of [
+        { limit: 51 },
+        { limit: 0 },
+        { user_id: other.userId },
+      ]) {
+        const rejected = await post(
+          endpoint,
+          {
+            jsonrpc: "2.0",
+            id: 24,
+            method: "tools/call",
+            params: { name: "get_order_history", arguments: args },
+          },
+          owner.token,
+        );
+        const body = await rejected.json();
+        assert.ok(body.error || body.result?.isError);
+      }
+      console.log(
+        "All eight required MCP tools and both extensions passed. History verified for two owners, including empty, bounded and tied results.",
+      );
+      return;
+    }
+    if (process.argv.includes("--lifecycle")) {
+      const lifecycle = async (
+        token: string,
+        name: "track_order" | "cancel_order",
+        orderId: string,
+        url = endpoint,
+      ) => {
+        const response = await post(
+          url,
+          {
+            jsonrpc: "2.0",
+            id: 21,
+            method: "tools/call",
+            params: { name, arguments: { order_id: orderId } },
+          },
+          token,
+        );
+        assert.equal(response.status, 200);
+        const { result } = await response.json();
+        return result;
+      };
+      const tracked = async (orderId: string, url = endpoint) =>
+        orderTrackingSchema.parse(
+          (await lifecycle(owner.token, "track_order", orderId, url))
+            .structuredContent,
+        );
+      const alternate = new URL("/mcp", "http://127.0.0.1:3117");
+      const placeFresh = async (url = endpoint) => {
+        await callCartTool(
+          owner.token,
+          "add_to_cart",
+          { dish_id: dishId, quantity: 1 },
+          url,
+        );
+        const quote = orderPreviewSchema.parse(
+          await callCartTool(owner.token, "preview_order", {}, url),
+        );
+        return placedOrderSchema.parse(
+          await callCartTool(
+            owner.token,
+            "place_order",
+            { confirmation_id: quote.confirmation_id },
+            url,
+          ),
+        );
+      };
+      const timeline = async (orderId: string, fraction: number) => {
+        const duration = 1_000_000;
+        const clock = Date.now();
+        await db
+          .update(orders)
+          .set({
+            placedAt: new Date(clock - duration * fraction),
+            expectedDeliveryAt: new Date(clock + duration * (1 - fraction)),
+          })
+          .where(and(eq(orders.userId, owner.userId), eq(orders.id, orderId)));
+      };
+      step = "discover tracking and cancellation";
+      assert.ok(
+        result.tools.some(
+          (tool: { name: string }) => tool.name === "track_order",
+        ),
+      );
+      assert.ok(
+        result.tools.some(
+          (tool: { name: string }) => tool.name === "cancel_order",
+        ),
+      );
+      step = "demo configuration is saved with each new order";
+      const primary = await placeFresh();
+      const secondary = await placeFresh(alternate);
+      const normal = await placeFresh(new URL("/mcp", "http://127.0.0.1:3118"));
+      const stored = await placedRows(owner.userId);
+      for (const [receipt, seconds] of [
+        [primary, 60],
+        [secondary, 90],
+      ] as const) {
+        const row = stored.find((item) => item.id === receipt.order_id);
+        assert.ok(row?.accelerated);
+        assert.equal(
+          (row.expectedDeliveryAt.getTime() - row.placedAt.getTime()) / 1000,
+          seconds,
+        );
+        const details = await tracked(receipt.order_id, alternate);
+        assert.equal(details.eta_minutes, receipt.eta_minutes);
+        assert.equal(
+          details.expected_delivery_at,
+          row.expectedDeliveryAt.toISOString(),
+        );
+        assert.ok(details.accelerated);
+      }
+      const normalRow = stored.find((item) => item.id === normal.order_id);
+      assert.ok(normalRow && !normalRow.accelerated);
+      assert.equal(
+        normalRow.expectedDeliveryAt.getTime() - normalRow.placedAt.getTime(),
+        normal.eta_minutes * 60_000,
+      );
+      assert.equal(
+        (await tracked(normal.order_id, alternate)).accelerated,
+        false,
+      );
+      step = "owner isolation and all delivery stages";
+      for (const name of ["track_order", "cancel_order"] as const) {
+        const foreign = await lifecycle(other.token, name, primary.order_id);
+        const unknown = await lifecycle(other.token, name, randomUUID());
+        assert.ok(foreign.isError && unknown.isError);
+        assert.deepEqual(foreign._meta, unknown._meta);
+        assert.equal(
+          foreign._meta["twiggy/cart_error"].code,
+          "order_not_found",
+        );
+      }
+      for (const [fraction, state] of [
+        [0, "PLACED"],
+        [0.05, "ACCEPTED"],
+        [0.15, "PREPARING"],
+        [0.7, "OUT_FOR_DELIVERY"],
+        [1, "DELIVERED"],
+      ] as const) {
+        await timeline(primary.order_id, fraction);
+        const status = await tracked(primary.order_id);
+        assert.equal(status.status, state);
+        assert.equal(status.can_cancel, fraction < 0.15);
+        assert.ok(status.progress_percent >= Math.floor(fraction * 100));
+        if (fraction >= 0.15) {
+          const blocked = await lifecycle(
+            owner.token,
+            "cancel_order",
+            primary.order_id,
+          );
+          assert.ok(blocked.isError);
+          assert.equal(
+            blocked._meta["twiggy/cart_error"].code,
+            "cancellation_closed",
+          );
+          assert.equal(
+            orderTrackingSchema.parse(blocked.structuredContent).status,
+            state,
+          );
+        }
+      }
+      step = "cancel before preparation and persist across server instances";
+      await timeline(secondary.order_id, 0.14);
+      const cancelled = orderTrackingSchema.parse(
+        (await lifecycle(owner.token, "cancel_order", secondary.order_id))
+          .structuredContent,
+      );
+      assert.equal(cancelled.status, "CANCELLED");
+      assert.ok(cancelled.cancelled_at);
+      await timeline(secondary.order_id, 1);
+      const after = await tracked(secondary.order_id, alternate);
+      assert.equal(after.status, "CANCELLED");
+      assert.equal(after.remaining_seconds, 0);
+      assert.equal(after.cancelled_at, cancelled.cancelled_at);
+      const repeated = await lifecycle(
+        owner.token,
+        "cancel_order",
+        secondary.order_id,
+        alternate,
+      );
+      assert.ok(!repeated.isError);
+      assert.deepEqual(
+        orderTrackingSchema.parse(repeated.structuredContent),
+        after,
+      );
+      console.log(
+        "Local MCP lifecycle passed: five stages, cutoff, ownership, persisted cancellation and 60/90-second schedules.",
+      );
+      return;
+    }
     async function verifyFinalHigh(other: { token: string; userId: string }) {
       step = "fresh second approval places a high-value order once";
       await db.update(dishes).set({ price: 2001 }).where(eq(dishes.id, dishId));

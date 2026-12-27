@@ -7,7 +7,14 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 const mcpCallBodySchema = z.object({
-  name: z.enum(["view_cart", "add_to_cart", "preview_order", "place_order"]),
+  name: z.enum([
+    "view_cart",
+    "add_to_cart",
+    "update_cart",
+    "preview_order",
+    "place_order",
+    "track_order",
+  ]),
   arguments: z.record(z.string(), z.unknown()).default({}),
 });
 

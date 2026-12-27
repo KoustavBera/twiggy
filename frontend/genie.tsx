@@ -557,6 +557,7 @@ export function Genie() {
 
   const cartPanel = useCartPanel(
     authStatus === "signed_in" && Boolean(user),
+    conversationId,
     handleUnauthorized,
   );
   useEffect(() => {

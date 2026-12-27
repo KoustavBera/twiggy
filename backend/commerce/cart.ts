@@ -37,6 +37,7 @@ export type CartTransaction = Parameters<
 >[0];
 
 const warningMessages = {
+  order_not_found: "Order not found.",
   cart_empty: "Add an item before previewing your order.",
   confirmation_invalid:
     "That confirmation is invalid. Preview your current cart first.",

@@ -1,3 +1,10 @@
+import { readOrderHistory, readOrderStatus } from "../commerce/order-lifecycle";
+import {
+  orderHistoryArgumentsSchema,
+  orderHistorySchema,
+  orderLookupSchema,
+  orderTrackingSchema,
+} from "../contracts/order";
 import { placeOrder } from "../commerce/order";
 import {
   placeOrderArgumentsSchema,
@@ -217,6 +224,96 @@ export async function serveMcp(
           isError: true,
           content: [{ type: "text", text: details.message }],
           _meta: { "twiggy/cart_error": details },
+        };
+      }
+    },
+  );
+  for (const name of ["track_order", "cancel_order"] as const) {
+    const cancel = name === "cancel_order";
+    server.registerTool(
+      name,
+      {
+        description: cancel
+          ? "Cancel your order after explicit user approval. Cancellation closes when preparation begins."
+          : "Track your order status, progress, ETA and cancellation eligibility.",
+        inputSchema: orderLookupSchema,
+        outputSchema: orderTrackingSchema,
+        annotations: {
+          readOnlyHint: !cancel,
+          destructiveHint: cancel,
+          idempotentHint: cancel,
+          openWorldHint: false,
+        },
+      },
+      async ({ order_id }) => {
+        try {
+          const order = await readOrderStatus(
+            principal.userId,
+            order_id,
+            cancel,
+          );
+          const closed = cancel && order.status !== "CANCELLED";
+          const text = closed
+            ? `Cancellation is closed. Current status: ${order.status}.`
+            : `Order ${order.status}. ${order.remaining_seconds} seconds remaining${order.accelerated ? " (accelerated demo)" : ""}.`;
+          return {
+            ...(closed
+              ? {
+                  isError: true,
+                  _meta: {
+                    "twiggy/cart_error": {
+                      code: "cancellation_closed",
+                      message: text,
+                    },
+                  },
+                }
+              : {}),
+            content: [{ type: "text", text }],
+            structuredContent: order,
+          };
+        } catch (error) {
+          const details = cartErrorDetails(
+            error,
+            "Could not read order status. Try again.",
+          );
+          return {
+            isError: true,
+            content: [{ type: "text", text: details.message }],
+            _meta: { "twiggy/cart_error": details },
+          };
+        }
+      },
+    );
+  }
+  server.registerTool(
+    "get_order_history",
+    {
+      description:
+        "List your recent orders, newest first. The optional limit is 1–50 and defaults to 10. Includes totals in INR.",
+      inputSchema: orderHistoryArgumentsSchema,
+      outputSchema: orderHistorySchema,
+      annotations: { readOnlyHint: true, openWorldHint: false },
+    },
+    async ({ limit }) => {
+      try {
+        const history = await readOrderHistory(principal.userId, limit);
+        return {
+          content: [
+            {
+              type: "text",
+              text: history.orders.length
+                ? `Returned ${history.orders.length} recent orders.`
+                : "You have no orders yet.",
+            },
+          ],
+          structuredContent: history,
+        };
+      } catch {
+        return {
+          isError: true,
+          content: [
+            { type: "text", text: "Could not read order history. Try again." },
+          ],
         };
       }
     },

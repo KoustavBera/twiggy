@@ -1,14 +1,21 @@
-import type { AddToCartArguments } from "../backend/contracts/cart";
+import type {
+  AddToCartArguments,
+  UpdateCartArguments,
+} from "../backend/contracts/cart";
 import type { PlaceOrderArguments } from "../backend/contracts/order";
 
 export type CartToolName =
   | "view_cart"
   | "add_to_cart"
+  | "update_cart"
   | "preview_order"
-  | "place_order";
+  | "place_order"
+  | "track_order";
 
 export type CartToolArgs =
   | AddToCartArguments
+  | UpdateCartArguments
+  | { order_id: string }
   | PlaceOrderArguments
   | Record<string, never>;
 

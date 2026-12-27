@@ -103,6 +103,20 @@ Completed work and planned checks. See the [roadmap](roadmap.md) for acceptance 
 
 Reproduce with `node --import tsx scripts/cart-mcp-smoke.ts http://127.0.0.1:3102 --update`. The run used local HTTP MCP, removed both temporary eval accounts, and made zero Groq calls.
 
+- [x] **3.2** Local MCP verified that cart edits preserve request exclusions and hard caps. Rejected swaps preserved the cart.
+- [x] **3.3–3.3a · Local MCP** At ₹2,000 one approval placed the order. At ₹2,001 a first-approval race issued one distinct second ID with the original deadline and created no order. Local tests rejected a foreign, stale or expired second ID. The final race placed one order. The focused final approval check used `preview-mcp-smoke.ts` with `--high-only` against the local production build.
+- [ ] **3.3b** Genie has a separate second approval action. Manual Genie and Inspector checks remain open.
+- [x] **3.4–3.4a · Local MCP** Verified confirmation rejection, closure and requote checks, one stored order under retries, and rollback after a forced database insert failure. Successful placement returned the receipt and cleared the cart.
+
+- [x] **3.5–3.5a · Local MCP** Verified all five delivery stages, owner isolation, progress, remaining time, and normal plus 60/90-second schedules from the persisted order. A process configured differently preserved the original schedule.
+- [x] **3.6 · Local MCP** Verified cancellation before PREPARING, rejection at and after PREPARING, and repeat cancellation after the delivery timeline was advanced. A separate server process read the same persisted cancellation. The exact 15% cutoff passed a deterministic clock test.
+- [ ] **3.6a** Genie approval and decline, and a literal server restart in both modes remain to be exercised. No Groq calls during local MCP verification.
+
+- [x] **3.7–3.7a · Local MCP** Verified search, menu, cart read, add, preview, placement, tracking and cancellation with both extensions registered. Used separate orders for delivery and cancellation. History tests covered two-user isolation, empty results, limits and stable timestamp ties. No Groq calls.
+- [ ] **3.7 · Release verification** Deployed MCP replay and Commerce API parity remain open.
+
+Reproduce on a local build in SQL retrieval and normal delivery mode with `node --import tsx scripts/preview-mcp-smoke.ts http://127.0.0.1:3120 --history`.
+
 ## Gate 4 · Retrieval optimization
 
 - [ ] **4.1–4.2e** Replay both modes after Gate 3. Tune routing, indexing, cache, fusion and fallback separately using the [benchmark protocol](roadmap.md#benchmark-protocol).

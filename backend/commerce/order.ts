@@ -1,3 +1,4 @@
+import { deliverySchedule } from "./order-lifecycle";
 import { and, eq } from "drizzle-orm";
 import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
@@ -108,9 +109,7 @@ export async function placeOrder(
         confirmationId: confirmation_id,
         quote,
         placedAt,
-        expectedDeliveryAt: new Date(
-          placedAt.getTime() + receipt.eta_minutes * 60_000,
-        ),
+        ...deliverySchedule(placedAt, receipt.eta_minutes, process.env),
       });
       await tx
         .update(carts)

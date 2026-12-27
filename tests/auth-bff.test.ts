@@ -171,7 +171,7 @@ test("POST /api/mcp/call strictly allowlists cart/checkout tools", async (t) => 
     return Response.json(session.user);
   });
 
-  for (const name of ["search_restaurants", "update_cart", "cancel_order"]) {
+  for (const name of ["search_restaurants", "cancel_order"]) {
     const response = await mcpCallPost(
       new Request("https://app.example.test/api/mcp/call", {
         method: "POST",
@@ -195,6 +195,23 @@ test("POST /api/mcp/call dispatches allowlisted tools in-process through MCP wit
     assert.equal(String(input), `${SUPABASE_URL}/auth/v1/user`);
     return Response.json(session.user);
   });
+
+  for (const name of ["update_cart", "track_order"]) {
+    const response = await mcpCallPost(
+      new Request("https://app.example.test/api/mcp/call", {
+        method: "POST",
+        headers: {
+          Origin: "https://app.example.test",
+          Cookie: `${COOKIE_NAME}=${encodeSessionCookie(session)}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ name, arguments: {} }),
+      }),
+    );
+    assert.equal(response.status, 200, `${name} must reach MCP validation`);
+    const payload = await response.json();
+    assert.ok(payload.result?.isError || payload.error);
+  }
 
   // view_cart hits the DB; here we confirm the BFF validates auth & dispatches
   // into serveMcp cleanly (producing a JSON-RPC result envelope even when DB is unset).

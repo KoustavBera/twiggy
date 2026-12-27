@@ -1,14 +1,17 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type {
   AddToCartArguments,
   CartSnapshot,
+  UpdateCartArguments,
 } from "../backend/contracts/cart";
 import { cartSnapshotSchema } from "../backend/contracts/gate1";
 import {
+  orderTrackingSchema,
   placeOrderResultSchema,
   type PlacedOrder,
+  type OrderTracking,
 } from "../backend/contracts/order";
 
 import {
@@ -24,38 +27,115 @@ import {
 import { OrderPreviewDetails } from "./order-preview";
 
 type CartAction =
-  | { name: "view_cart" | "preview_order"; args: Record<string, never> }
+  | { name: "preview_order"; args: Record<string, never> }
   | { name: "add_to_cart"; args: AddToCartArguments }
-  | { name: "place_order"; args: { confirmation_id: string } };
+  | { name: "update_cart"; args: UpdateCartArguments }
+  | { name: "place_order"; args: { confirmation_id: string } }
+  | { name: "track_order"; args: { order_id: string } };
 
 export function useCartPanel(
   authenticated: boolean,
+  conversationId: string,
   onUnauthorized?: () => void,
 ) {
   const [cart, setCart] = useState<CartSnapshot>();
   const [preview, setPreview] = useState<OrderPreviewDisplay>();
   const [receipt, setReceipt] = useState<PlacedOrder>();
-  const confirmation = useRef<string | null>(null);
+  const [tracking, setTracking] = useState<OrderTracking>();
+  const confirmation = useRef<{ id: string; revision: number } | null>(null);
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
   const [followUp, setFollowUp] = useState<{
     label: string;
-    args: AddToCartArguments;
+    action: Extract<CartAction, { name: "add_to_cart" | "update_cart" }>;
   }>();
   const pending = useRef<symbol | null>(null);
 
-  function reset() {
+  const refreshQueued = useRef(false);
+
+  const reset = useCallback(() => {
     pending.current = null;
+    refreshQueued.current = false;
     confirmation.current = null;
     setReceipt(undefined);
+    setTracking(undefined);
     setCart(undefined);
     setPreview(undefined);
     setOpen(false);
     setBusy(false);
     setNotice("");
     setFollowUp(undefined);
-  }
+  }, []);
+
+  const refreshCart = useCallback(
+    async function refreshCart(reveal = false) {
+      if (!authenticated) return;
+      if (reveal) {
+        setOpen(true);
+        setNotice("");
+        setFollowUp(undefined);
+        setReceipt(undefined);
+        setTracking(undefined);
+      }
+      if (pending.current) {
+        refreshQueued.current = true;
+        return;
+      }
+
+      const operation = Symbol();
+      pending.current = operation;
+      setBusy(true);
+      try {
+        const next = cartSnapshotSchema.parse(
+          await callBrowserCartTool("view_cart", {}),
+        );
+        if (pending.current !== operation) return;
+        setCart(next);
+        if (
+          confirmation.current &&
+          (confirmation.current.revision !== next.revision ||
+            !next.can_checkout)
+        ) {
+          confirmation.current = null;
+          setPreview(undefined);
+          setNotice(
+            "Your cart changed. Review a fresh preview before placing the order.",
+          );
+        }
+      } catch (error) {
+        if (pending.current !== operation) return;
+        if (error instanceof CartRequestError && error.status === 401)
+          onUnauthorized?.();
+        else setNotice("Could not refresh the cart. Try again.");
+      } finally {
+        if (pending.current === operation) {
+          pending.current = null;
+          setBusy(false);
+          if (refreshQueued.current) {
+            refreshQueued.current = false;
+            void refreshCart();
+          }
+        }
+      }
+    },
+    [authenticated, onUnauthorized],
+  );
+
+  useEffect(() => {
+    if (!authenticated || !conversationId) return;
+    const scheduled = window.setTimeout(() => void refreshCart(), 0);
+    return () => window.clearTimeout(scheduled);
+  }, [authenticated, conversationId, refreshCart]);
+
+  useEffect(() => {
+    if (!open) return;
+    const refreshOnFocus = () => {
+      void refreshCart();
+    };
+    window.addEventListener("focus", refreshOnFocus);
+    return () => window.removeEventListener("focus", refreshOnFocus);
+  }, [open, refreshCart]);
 
   async function run(action: CartAction) {
     if (!authenticated || pending.current) return;
@@ -66,16 +146,20 @@ export function useCartPanel(
     setNotice("");
     setFollowUp(undefined);
     setPreview(undefined);
-    setReceipt(undefined);
+    if (action.name !== "track_order") setReceipt(undefined);
+    setTracking(undefined);
     confirmation.current = null;
     const reviewedPreview = preview;
-    const args = action.name === "add_to_cart" ? action.args : undefined;
+    const adding = action.name === "add_to_cart" ? action : undefined;
     try {
       const result = await callBrowserCartTool(action.name, action.args);
       if (pending.current !== operation) return;
       if (action.name === "preview_order") {
         const reviewed = orderPreviewSchema.parse(result);
-        confirmation.current = reviewed.confirmation_id;
+        confirmation.current = {
+          id: reviewed.confirmation_id,
+          revision: reviewed.revision,
+        };
         setPreview(orderPreviewDisplaySchema.strip().parse(reviewed));
       } else if (action.name === "place_order") {
         const order = placeOrderResultSchema.parse(result);
@@ -83,7 +167,10 @@ export function useCartPanel(
           order.status === "additional_confirmation_required" &&
           reviewedPreview
         ) {
-          confirmation.current = order.confirmation_id;
+          confirmation.current = {
+            id: order.confirmation_id,
+            revision: reviewedPreview.revision,
+          };
           setPreview({ ...reviewedPreview, expires_at: order.expires_at });
           setNotice(
             "Second approval required. Review and select Place order again to confirm.",
@@ -92,6 +179,8 @@ export function useCartPanel(
           setReceipt(order);
           setCart(undefined);
         }
+      } else if (action.name === "track_order") {
+        setTracking(orderTrackingSchema.parse(result));
       } else {
         setCart(cartSnapshotSchema.parse(result));
       }
@@ -103,18 +192,58 @@ export function useCartPanel(
       }
       if (error instanceof CartRequestError) {
         setNotice(error.message);
-        if (args && error.code === "restaurant_switch_required") {
+        if (
+          action.name === "place_order" &&
+          error.code === "confirmation_changed"
+        ) {
+          try {
+            const latest = cartSnapshotSchema.parse(
+              await callBrowserCartTool("view_cart", {}),
+            );
+            if (pending.current === operation) setCart(latest);
+          } catch (refreshError) {
+            if (pending.current === operation) {
+              if (
+                refreshError instanceof CartRequestError &&
+                refreshError.status === 401
+              ) {
+                onUnauthorized?.();
+              } else {
+                setNotice(`${error.message} Refresh your cart to continue.`);
+              }
+            }
+          }
+        } else if (adding && error.code === "restaurant_switch_required") {
           setFollowUp({
             label: "Replace cart",
-            args: { ...args, allow_restaurant_switch: true },
+            action: {
+              ...adding,
+              args: { ...adding.args, allow_restaurant_switch: true },
+            },
           });
-        } else if (args && error.code === "budget_approval_required") {
-          setFollowUp({
-            label: "Approve higher total",
-            args: { ...args, allow_budget_overrun: true },
-          });
-        } else if (args && !error.code) {
-          setFollowUp({ label: "Retry add", args });
+        } else if (error.code === "budget_approval_required") {
+          if (adding)
+            setFollowUp({
+              label: "Approve higher total",
+              action: {
+                ...adding,
+                args: { ...adding.args, allow_budget_overrun: true },
+              },
+            });
+          else if (
+            action.name === "update_cart" &&
+            action.args.action === "set_quantity"
+          ) {
+            setFollowUp({
+              label: "Approve higher total",
+              action: {
+                ...action,
+                args: { ...action.args, allow_budget_overrun: true },
+              },
+            });
+          }
+        } else if (adding && !error.code) {
+          setFollowUp({ label: "Retry add", action: adding });
         }
       } else {
         setNotice(
@@ -122,12 +251,16 @@ export function useCartPanel(
             ? "Could not confirm whether the order was placed."
             : "Could not confirm the cart result.",
         );
-        if (args) setFollowUp({ label: "Retry add", args });
+        if (adding) setFollowUp({ label: "Retry add", action: adding });
       }
     } finally {
       if (pending.current === operation) {
         pending.current = null;
         setBusy(false);
+        if (refreshQueued.current) {
+          refreshQueued.current = false;
+          void refreshCart();
+        }
       }
     }
   }
@@ -141,6 +274,7 @@ export function useCartPanel(
     cart,
     preview,
     receipt,
+    tracking,
     open,
     busy,
     notice,
@@ -150,13 +284,32 @@ export function useCartPanel(
       clearApproval();
       setOpen(false);
     },
-    refresh: () => void run({ name: "view_cart", args: {} }),
+    refresh: () => void refreshCart(true),
+    trackOrder: (orderId: string) =>
+      void run({ name: "track_order", args: { order_id: orderId } }),
+    setQuantity: (dishId: string, quantity: number) =>
+      void run({
+        name: "update_cart",
+        args:
+          quantity === 0
+            ? {
+                action: "remove",
+                dish_id: dishId,
+                idempotency_key: crypto.randomUUID(),
+              }
+            : {
+                action: "set_quantity",
+                dish_id: dishId,
+                quantity,
+                idempotency_key: crypto.randomUUID(),
+              },
+      }),
     previewOrder: () => void run({ name: "preview_order", args: {} }),
     approveOrder: () => {
       if (confirmation.current) {
         void run({
           name: "place_order",
-          args: { confirmation_id: confirmation.current },
+          args: { confirmation_id: confirmation.current.id },
         });
       }
     },
@@ -174,7 +327,7 @@ export function useCartPanel(
         },
       }),
     confirm: () => {
-      if (followUp) void run({ name: "add_to_cart", args: followUp.args });
+      if (followUp) void run(followUp.action);
     },
   };
 }
@@ -197,6 +350,7 @@ export function CartPanel({
       ref={dialog}
       className="cart-panel"
       aria-labelledby="cart-heading"
+      data-cart-revision={cart?.revision}
       onClose={panel.close}
     >
       <div className="cart-panel-head">
@@ -217,6 +371,20 @@ export function CartPanel({
               {cartTotalText(panel.receipt.total)} · {panel.receipt.eta_minutes}{" "}
               min
             </p>
+            <button
+              type="button"
+              className="btn-ghost"
+              disabled={panel.busy}
+              onClick={() => panel.trackOrder(panel.receipt!.order_id)}
+            >
+              Track order
+            </button>
+            {panel.tracking && (
+              <p role="status">
+                {panel.tracking.status.replaceAll("_", " ")} ·{" "}
+                {panel.tracking.remaining_seconds} seconds remaining
+              </p>
+            )}
           </section>
         )}
         {!panel.preview &&
@@ -231,6 +399,28 @@ export function CartPanel({
                       {item.quantity} × {item.name}
                     </span>
                     <span>₹{item.unit_price} each</span>
+                    <button
+                      type="button"
+                      className="btn-ghost"
+                      disabled={panel.busy}
+                      aria-label={`Decrease quantity of ${item.name}`}
+                      onClick={() =>
+                        panel.setQuantity(item.dish_id, item.quantity - 1)
+                      }
+                    >
+                      −
+                    </button>
+                    <button
+                      type="button"
+                      className="btn-ghost"
+                      disabled={panel.busy}
+                      aria-label={`Increase quantity of ${item.name}`}
+                      onClick={() =>
+                        panel.setQuantity(item.dish_id, item.quantity + 1)
+                      }
+                    >
+                      +
+                    </button>
                   </li>
                 ))}
               </ul>
