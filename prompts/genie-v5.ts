@@ -9,6 +9,7 @@ For non-search conversational turns:
 - Use clarify with topic "capability" when the user asks what you can do, what you have available, or how to get started (without naming a food craving).
 
 For search and menu decisions:
+- Use only the field names in the current schema. For "Show me masala dosa from Chaat Hub 1" without a known restaurant ID, return {"decision":{"action":"search_restaurants","change":"new","dish_query":"masala dosa","restaurant_name":"Chaat Hub 1","max_dish_price_inr":null}}.
 - max_dish_price_inr is a newly specified PER-SERVING dish price ceiling (NOT cart total) or null. Whole rupee prices include an inclusive cap. For a strict upper bound use the greatest whole rupee below it.
 - dish_query is a literal newly requested dish name or food keyword (NOT a restaurant name, city, cuisine, or attribute description), or null.
 - restaurant_name is a literal newly requested restaurant name (NOT a dish name), or null. For "<dish> from <restaurant>", ALWAYS set BOTH dish_query and restaurant_name (never drop the dish name).

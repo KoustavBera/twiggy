@@ -7,7 +7,7 @@ import {
   UntrackedValueChannel,
   type BaseCheckpointSaver,
 } from "@langchain/langgraph";
-import { generateText, Output, type LanguageModel } from "ai";
+import { APICallError, generateText, Output, type LanguageModel } from "ai";
 import { z } from "zod";
 import { genieInstructions } from "../../prompts/genie-v5";
 import {
@@ -19,6 +19,7 @@ import {
   searchFieldsSchema,
   validateSpiceBounds,
 } from "../contracts/search";
+import { GenieDecisionError } from "./diagnostics";
 import { genieToolSchemas } from "./mcp";
 import { parseGroqQuota, type GroqQuota } from "./quota";
 import type { toGenieMessages } from "./chat-input";
@@ -78,6 +79,9 @@ export type GenieUsage = {
   totalTokens: number | null;
 };
 
+// Best-effort structured output may omit unused nullable fields. Normalize
+// them before applying the existing refinements and grounding checks.
+// Require an explicit price decision so an omitted cap fails closed.
 const maxDishPriceInr = searchFieldsSchema.shape.max_total
   .unwrap()
   .nullable()
@@ -87,12 +91,14 @@ const maxDishPriceInr = searchFieldsSchema.shape.max_total
 const dishQuery = searchFieldsSchema.shape.query
   .unwrap()
   .nullable()
+  .default(null)
   .describe(
     "Literal named dish or food keywords only (NOT the restaurant name), or null when no dish was named.",
   );
 const restaurantName = searchFieldsSchema.shape.restaurant_name
   .unwrap()
   .nullable()
+  .default(null)
   .describe(
     "Literal named restaurant only (NOT the dish name), or null when no restaurant was named. Always populate separately from dish_query for '<dish> from <restaurant>'.",
   );
@@ -122,6 +128,7 @@ const heat = z
     bounds: heatBounds,
   })
   .nullable()
+  .default(null)
   .describe("Use null unless the user explicitly asks for a heat level.");
 const eligibilityDiet = z
   .enum(["veg", "jain", "eggetarian"])
@@ -164,6 +171,7 @@ const orderConstraints = z
 const sortBy = searchFieldsSchema.shape.sort_by
   .unwrap()
   .nullable()
+  .default(null)
   .describe(
     "Use eta for faster delivery, price for cheaper dishes, or null when no ordering is requested. A price ceiling alone does not set the order.",
   );
@@ -188,6 +196,7 @@ const searchFilterInput = searchFieldsSchema
   })
   .extend({ diet: eligibilityDiet, cuisine: cuisineEnum })
   .nullable()
+  .default(null)
   .describe(
     "Only additional filters the user explicitly requested. Use null when the dedicated fields cover the request.",
   );
@@ -204,6 +213,7 @@ const menuFilterInput = searchFieldsSchema
   })
   .extend({ diet: eligibilityDiet })
   .nullable()
+  .default(null)
   .describe(
     "Only additional dish filters the user explicitly requested. Use null when the dedicated fields cover the request.",
   );
@@ -212,11 +222,11 @@ const updateCartDecisionSchema = z
   .strictObject({
     action: z.literal("update_cart"),
     operation: z.enum(["set_quantity", "remove", "swap", "clear"]),
-    dish_id: dishIdSchema.nullable(),
-    position: z.int().min(1).max(3).nullable(),
-    replacement_dish_id: dishIdSchema.nullable(),
-    replacement_position: z.int().min(1).max(3).nullable(),
-    quantity: z.int().positive().max(50).nullable(),
+    dish_id: dishIdSchema.nullable().default(null),
+    position: z.int().min(1).max(3).nullable().default(null),
+    replacement_dish_id: dishIdSchema.nullable().default(null),
+    replacement_position: z.int().min(1).max(3).nullable().default(null),
+    quantity: z.int().positive().max(50).nullable().default(null),
   })
   .superRefine((value, ctx) => {
     if (value.operation === "clear") {
@@ -296,9 +306,9 @@ const updateCartDecisionSchema = z
 const savePreferenceDecisionSchema = z
   .strictObject({
     action: z.literal("save_preference"),
-    preferred_spice: z.int().min(0).max(5).nullable(),
-    preference: z.string().trim().min(1).max(120).nullable(),
-    reject_reason: saveRejectReason.nullable(),
+    preferred_spice: z.int().min(0).max(5).nullable().default(null),
+    preference: z.string().trim().min(1).max(120).nullable().default(null),
+    reject_reason: saveRejectReason.nullable().default(null),
   })
   .superRefine((value, ctx) => {
     if (value.reject_reason !== null) {
@@ -349,7 +359,7 @@ const decisionSchema = z.discriminatedUnion("action", [
   }),
   z.strictObject({
     action: z.literal("find_substitute"),
-    dish_id: dishIdSchema.nullable(),
+    dish_id: dishIdSchema.nullable().default(null),
     milder: z.boolean(),
     max_dish_price_inr: maxDishPriceInr,
     dish_query: dishQuery,
@@ -360,9 +370,9 @@ const decisionSchema = z.discriminatedUnion("action", [
   z.strictObject({ action: z.literal("view_cart") }),
   z.strictObject({
     action: z.literal("add_to_cart"),
-    dish_id: dishIdSchema.nullable(),
-    position: z.int().min(1).max(3).nullable(),
-    quantity: z.int().positive().max(50).nullable(),
+    dish_id: dishIdSchema.nullable().default(null),
+    position: z.int().min(1).max(3).nullable().default(null),
+    quantity: z.int().positive().max(50).nullable().default(null),
     constraints: orderConstraints,
   }),
   updateCartDecisionSchema,
@@ -371,17 +381,17 @@ const decisionSchema = z.discriminatedUnion("action", [
   z.strictObject({ action: z.literal("decline_pending") }),
   z.strictObject({
     action: z.literal("track_order"),
-    order_id: orderIdSchema.nullable(),
-    order_position: z.int().min(1).max(50).nullable(),
+    order_id: orderIdSchema.nullable().default(null),
+    order_position: z.int().min(1).max(50).nullable().default(null),
   }),
   z.strictObject({
     action: z.literal("cancel_order"),
-    order_id: orderIdSchema.nullable(),
-    order_position: z.int().min(1).max(50).nullable(),
+    order_id: orderIdSchema.nullable().default(null),
+    order_position: z.int().min(1).max(50).nullable().default(null),
   }),
   z.strictObject({
     action: z.literal("get_order_history"),
-    limit: z.int().min(1).max(50).nullable(),
+    limit: z.int().min(1).max(50).nullable().default(null),
   }),
   z.strictObject({
     action: z.literal("dish_reference"),
@@ -461,6 +471,12 @@ export async function decideGenieTurn(
     maxOutputTokens: 1000,
     maxRetries: 0,
     abortSignal: signal,
+  }).catch((error: unknown) => {
+    if (APICallError.isInstance(error)) {
+      const quota = parseGroqQuota(error.responseHeaders);
+      if (quota) onQuota?.(quota);
+    }
+    throw error;
   });
   const quota = parseGroqQuota(response.headers);
   if (quota) onQuota?.(quota);
@@ -551,6 +567,7 @@ const state = Annotation.Root({
   } | null>(),
   text: () => new UntrackedValueChannel<string>(),
   failed: () => new UntrackedValueChannel<boolean>(),
+  decisionError: () => new UntrackedValueChannel<GenieDecisionError>(),
   toolLatencyMs: () => new UntrackedValueChannel<number>(),
   toolCallCount: () => new UntrackedValueChannel<number>(),
 });
@@ -1116,8 +1133,12 @@ export function createGenieTurn(checkpointer?: BaseCheckpointSaver) {
           return { decision, thread: { ...thread, pendingSwapDishId: null } };
         }
         return { decision };
-      } catch {
-        return { decision: null, failed: true, thread: {...thread,pendingApproval:null} };
+      } catch (error) {
+        return {
+          decision: null,
+          failed: true,
+          decisionError: new GenieDecisionError(error),
+        };
       }
     })
     .addNode("apply", ({ decision, thread = emptyThread }, runtime) => {
@@ -2131,7 +2152,7 @@ export function createGenieTurn(checkpointer?: BaseCheckpointSaver) {
         if (signal.aborted || !pendingWrite) {
           return {
             failed: true,
-            thread: clearedThread,
+            ...(calls > 0 && { thread: clearedThread }),
             toolLatencyMs: totalToolMs,
             toolCallCount: calls,
           };
@@ -2453,11 +2474,26 @@ export function createGenieTurn(checkpointer?: BaseCheckpointSaver) {
     threadId?: string,
   ) => {
     let outcome: Awaited<ReturnType<typeof graph.invoke>>;
+    let dispatchedWrite = false;
     try {
       outcome = await graph.invoke(
         { start: true },
         {
-          context: { messages, dependencies, signal },
+          context: {
+            messages,
+            dependencies: {
+              ...dependencies,
+              onToolCall(name, input, callId) {
+                dispatchedWrite ||=
+                  name === "add_to_cart" ||
+                  name === "update_cart" ||
+                  name === "place_order" ||
+                  name === "cancel_order";
+                dependencies.onToolCall?.(name, input, callId);
+              },
+            },
+            signal,
+          },
           signal,
           ...(threadId
             ? {
@@ -2468,7 +2504,9 @@ export function createGenieTurn(checkpointer?: BaseCheckpointSaver) {
         },
       );
     } catch (error) {
-      if (checkpointer && threadId) {
+      // A dispatched write can have an unknown outcome after interruption.
+      // A failed decision or an interruption before dispatch leaves consent pending.
+      if (dispatchedWrite && checkpointer && threadId) {
         try {
           const configurable = { thread_id: threadId };
           const snapshot = await graph.getState({ configurable });
@@ -2487,9 +2525,16 @@ export function createGenieTurn(checkpointer?: BaseCheckpointSaver) {
       }
       throw error;
     }
-    const { text, result, memoryTrace, toolLatencyMs, toolCallCount, failed } =
-      outcome;
-    if (failed) throw new Error("Genie turn failed");
+    const {
+      text,
+      result,
+      memoryTrace,
+      toolLatencyMs,
+      toolCallCount,
+      failed,
+      decisionError,
+    } = outcome;
+    if (failed) throw decisionError ?? new Error("Genie turn failed");
     return {
       text,
       result,

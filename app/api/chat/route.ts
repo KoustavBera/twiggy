@@ -7,6 +7,14 @@ import {
   resolveGenieMcpUrl,
   toGenieMessages,
 } from "../../../backend/genie/chat-input";
+import {
+  genieChatErrorMessage,
+  genieRateLimitMessage,
+} from "../../../backend/genie/chat-errors";
+import {
+  GenieDecisionError,
+  genieErrorDetails,
+} from "../../../backend/genie/diagnostics";
 import { decideGenieTurn, type GenieUsage } from "../../../backend/genie/graph";
 import { openGenieMemory } from "../../../backend/genie/memory";
 import type { GroqQuota } from "../../../backend/genie/quota";
@@ -270,12 +278,32 @@ export async function POST(request: Request) {
             });
           }
           text = turn.text;
-        } catch {
+        } catch (error) {
           if (request.signal.aborted) {
             writer.write({ type: "abort" });
             return;
           }
-          if (!startedTool) throw new Error("Genie decision failed");
+          const decisionFailed = error instanceof GenieDecisionError;
+          const details = decisionFailed
+            ? error.details
+            : genieErrorDetails(error);
+          console.error("Genie chat turn failed", {
+            stage: decisionFailed ? "interpret" : "turn",
+            startedTool,
+            ...details,
+          });
+          if (latestQuota)
+            writer.write({ type: "data-quota", data: latestQuota });
+          if (!startedTool) {
+            writer.write({
+              type: "error",
+              errorText:
+                decisionFailed && details.statusCode === 429
+                  ? genieRateLimitMessage
+                  : genieChatErrorMessage,
+            });
+            return;
+          }
           finishReason = "error";
           text = "I couldn't complete that lookup. Please try again.";
           writer.write({
@@ -293,7 +321,10 @@ export async function POST(request: Request) {
         writer.write({ type: "finish-step" });
         writer.write({ type: "finish", finishReason });
       },
-      onError: () => "Genie could not complete this step. Please try again.",
+      onError(error) {
+        console.error("Genie chat stream failed", genieErrorDetails(error));
+        return genieChatErrorMessage;
+      },
     });
     return identity.applyCookies(
       createUIMessageStreamResponse({
@@ -301,7 +332,10 @@ export async function POST(request: Request) {
         headers: { "Cache-Control": "no-store" },
       }),
     );
-  } catch {
+  } catch (error) {
+    if (!request.signal.aborted) {
+      console.error("Genie chat setup failed", genieErrorDetails(error));
+    }
     await close();
     return authJson({ error: "Genie is unavailable. Try again shortly." }, 503);
   }

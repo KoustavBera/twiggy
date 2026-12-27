@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { MemorySaver } from "@langchain/langgraph";
+import { MemorySaver, type BaseCheckpointSaver } from "@langchain/langgraph";
+import { PostgresSaver } from "@langchain/langgraph-checkpoint-postgres";
+import { Pool } from "pg";
+import { checkpointSchema } from "../backend/genie/checkpoints";
 import { createGenieTurn } from "../backend/genie/graph";
 import { summarizeThreadForModel } from "../backend/genie/thread-state";
 
@@ -1490,7 +1493,7 @@ test("₹2,000 places with one approval and ₹2,001 requires two approvals (wit
   assert.match(stage2.text, /Order placed! Total ₹2001/);
 });
 
-test("interruption before a write clears pendingApproval and prevents accidental placement", async () => {
+test("interruption before a write leaves approval pending without placing an order", async () => {
   const saver = new MemorySaver();
   const run = createGenieTurn(saver);
   const threadId = "thread-abort-before-write";
@@ -1537,9 +1540,12 @@ test("interruption before a write clears pendingApproval and prevents accidental
     configurable: { thread_id: threadId },
   });
   assert.equal(
-    (stored?.checkpoint.channel_values.thread as { pendingApproval: unknown })
-      .pendingApproval,
-    null,
+    (
+      stored?.checkpoint.channel_values.thread as {
+        pendingApproval: { kind: string };
+      }
+    ).pendingApproval.kind,
+    "order_preview",
   );
 
   const afterAbortYes = await run(
@@ -1548,8 +1554,8 @@ test("interruption before a write clears pendingApproval and prevents accidental
     signal,
     threadId,
   );
-  assert.match(afterAbortYes.text, /nothing waiting for confirmation/i);
-  assert.equal(placements, 0);
+  assert.match(afterAbortYes.text, /Order placed/);
+  assert.equal(placements, 1);
 });
 
 test("uncertain writes reconcile authoritative state without retrying or duplicating orders", async () => {
@@ -1729,9 +1735,12 @@ test("Genie asks before using an invented add or replacement ID", async () => {
   assert.deepEqual(calls, []);
 });
 
-test("exact yes approves pending budget overrun on acknowledge", async () => {
-  const run = createGenieTurn(new MemorySaver());
-  const threadId = "thread-budget-yes-ack";
+async function checkBudgetApproval(
+  saver: BaseCheckpointSaver,
+  reopen: () => Promise<BaseCheckpointSaver>,
+) {
+  const run = createGenieTurn(saver);
+  const threadId = `thread-budget-yes-ack:${crypto.randomUUID()}`;
   const updateCalls: Array<Record<string, unknown>> = [];
   const tools = {
     ...baseTools(),
@@ -1763,10 +1772,6 @@ test("exact yes approves pending budget overrun on acknowledge", async () => {
       decide: async () => ({
         action: "update_cart",
         operation: "set_quantity",
-        dish_id: null,
-        position: null,
-        replacement_dish_id: null,
-        replacement_position: null,
         quantity: 2,
       }),
     },
@@ -1775,7 +1780,18 @@ test("exact yes approves pending budget overrun on acknowledge", async () => {
   );
   assert.match(first.text, /exceeds your default budget/i);
 
-  const confirmed = await run(
+  const reload = createGenieTurn(await reopen());
+  await assert.rejects(
+    reload(
+      [{ role: "user", content: "yes" }],
+      { tools, decide: async () => ({ action: "invalid_decision" }) },
+      signal,
+      threadId,
+    ),
+  );
+  assert.equal(updateCalls.length, 1);
+
+  const confirmed = await reload(
     [{ role: "user", content: "yes" }],
     { tools, decide: async () => ({ action: "acknowledge" }) },
     signal,
@@ -1784,7 +1800,49 @@ test("exact yes approves pending budget overrun on acknowledge", async () => {
   assert.equal(updateCalls.length, 2);
   assert.equal(updateCalls[1]?.allow_budget_overrun, true);
   assert.match(confirmed.text, /₹686/);
+}
+
+test("exact yes approves a checkpointed budget overrun after a failed decision", async () => {
+  const saver = new MemorySaver();
+  await checkBudgetApproval(saver, async () => saver);
 });
+
+const checkpointTestUrl = process.env.TWIGGY_CHECKPOINT_TEST_URL;
+test(
+  "PostgresSaver persists a budget approval across connections and a failed decision",
+  {
+    skip:
+      !checkpointTestUrl &&
+      "Set TWIGGY_CHECKPOINT_TEST_URL to a disposable local PostgreSQL database",
+  },
+  async (t) => {
+    const url = new URL(checkpointTestUrl!);
+    assert.equal(
+      url.hostname,
+      "127.0.0.1",
+      "Use a disposable loopback database",
+    );
+    // Exercise the production saver, schema, and exit durability without live credentials.
+    const firstPool = new Pool({ connectionString: url.href });
+    const nextPool = new Pool({ connectionString: url.href });
+    let firstPoolClosed = false;
+    t.after(async () => {
+      if (!firstPoolClosed) await firstPool.end();
+      await nextPool.end();
+    });
+    const first = new PostgresSaver(firstPool, undefined, {
+      schema: checkpointSchema,
+    });
+    await first.setup();
+    await checkBudgetApproval(first, async () => {
+      await firstPool.end();
+      firstPoolClosed = true;
+      return new PostgresSaver(nextPool, undefined, {
+        schema: checkpointSchema,
+      });
+    });
+  },
+);
 
 test("option 1 after find_substitute swaps instead of adding", async () => {
   const run = createGenieTurn(new MemorySaver());

@@ -1,5 +1,9 @@
 "use client";
 
+import {
+  genieChatErrorMessage,
+  genieRateLimitMessage,
+} from "../backend/genie/chat-errors";
 import { useChat } from "@ai-sdk/react";
 import Link from "next/link";
 import {
@@ -490,8 +494,10 @@ function Conversation({
           {error && (
             <div className="genie-toast warning" role="alert">
               <span>
-                Genie could not respond. Try again, or sign in again if your
-                session expired.
+                {error.message === genieRateLimitMessage ||
+                error.message === genieChatErrorMessage
+                  ? error.message
+                  : "Genie could not respond. Try again, or sign in again if your session expired."}
               </span>
               <button
                 type="button"
