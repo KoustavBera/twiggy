@@ -368,7 +368,7 @@ export async function serveMcp(
     "get_menu",
     {
       description:
-        "Browse a restaurant menu with personal eligibility flags. Supply a query or filters for eligible recommendations only. Use reference_dish_id for same-restaurant substitutes and milder for strictly less heat. required_changes describes a possible new search only. Allergens are catalogue tags. This tool cannot change an order.",
+        "For recommendations supply a query or filters to return eligible dishes only. When empty, ask for another preference. Use only eligible IDs returned by this menu. A restaurant ID alone browses the full menu with personal eligibility flags. Use reference_dish_id for same-restaurant substitutes and milder for strictly less heat. required_changes describes a possible new search only. Allergens are catalogue tags. This tool cannot change an order.",
       inputSchema: menuArgumentsSchema,
       outputSchema: menuResultsSchema,
       annotations: { readOnlyHint: true },

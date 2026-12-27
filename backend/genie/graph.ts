@@ -811,7 +811,20 @@ export function createGenieTurn(checkpointer?: BaseCheckpointSaver) {
         return { decision: null, failed: true, thread: {...thread,pendingApproval:null} };
       }
     })
-    .addNode("apply", ({ decision, thread = emptyThread }) => {
+    .addNode("apply", ({ decision, thread = emptyThread }, runtime) => {
+      // A model may invent a valid catalogue ID after an empty menu.
+      // Accept explicit IDs from this turn or a consistent displayed choice.
+      function selectedDish(id: string | null, position: number | null) {
+        if (position !== null) {
+          const displayedId = thread.displayed[position - 1]?.dishId;
+          return id && id !== displayedId ? null : displayedId ?? null;
+        }
+        if (!id) return null;
+        if (thread.displayed.some((item) => item.dishId === id)) return id;
+        const typed = latestUserText(runtime.context!.messages).toUpperCase().match(/\bD[0-9]{4}\b/g);
+        return typed?.includes(id) ? id : null;
+      }
+
       if (
         !decision ||
         decision.action === "acknowledge" ||
@@ -913,11 +926,7 @@ export function createGenieTurn(checkpointer?: BaseCheckpointSaver) {
             };
             break;
           case "add_to_cart": {
-            const targetId =
-              decision.dish_id ??
-              (decision.position !== null
-                ? thread.displayed[decision.position - 1]?.dishId
-                : undefined);
+            const targetId = selectedDish(decision.dish_id, decision.position);
             if (!targetId) {
               return {
                 decision: { action: "clarify", topic: "reference" } as const,
@@ -954,11 +963,10 @@ export function createGenieTurn(checkpointer?: BaseCheckpointSaver) {
                 : null);
             const resolvedReplacementId =
               decision.operation === "swap"
-                ? (decision.replacement_dish_id ??
-                  (decision.replacement_position !== null
-                    ? (thread.displayed[decision.replacement_position - 1]
-                        ?.dishId ?? null)
-                    : null))
+                ? selectedDish(
+                    decision.replacement_dish_id,
+                    decision.replacement_position,
+                  )
                 : null;
             if (decision.operation === "swap" && !resolvedReplacementId) {
               return {

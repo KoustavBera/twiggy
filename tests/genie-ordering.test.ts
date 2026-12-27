@@ -1664,3 +1664,39 @@ test("uncertain writes reconcile authoritative state without retrying or duplica
   );
   assert.match(cartReply.text, /Veg Pizza/);
 });
+
+test("Genie asks before using an invented add or replacement ID", async () => {
+  const run = createGenieTurn();
+  const calls: string[] = [];
+  const tools = {
+    ...baseTools(),
+    add_to_cart: async () => {
+      calls.push("add");
+      return makeCart(400);
+    },
+    update_cart: async () => {
+      calls.push("swap");
+      return makeCart(400);
+    },
+  };
+  for (const decision of [
+    { action: "add_to_cart", dish_id: "D0001", position: null, quantity: 1 },
+    {
+      action: "update_cart",
+      operation: "swap",
+      dish_id: null,
+      position: null,
+      replacement_dish_id: "D0001",
+      replacement_position: null,
+      quantity: null,
+    },
+  ]) {
+    const reply = await run(
+      [{ role: "user", content: "Use the first option" }],
+      { tools, decide: async () => decision },
+      signal,
+    );
+    assert.match(reply.text, /\?/);
+  }
+  assert.deepEqual(calls, []);
+});

@@ -152,7 +152,12 @@ Reproduce on a local build in SQL retrieval and normal delivery mode with `node 
   - [ ] **4.7 · Performance target** Hybrid task p95 increased 87.18% against the 10% target. Cost growth is undefined against zero SQL embedding spend. Keep SQL fallback and review the single lost hit on `sem-buttered-mash-with-buns`.
   - [x] **4.2g · Agent D scorer** [Agent D's handoff](gate-4-agent-d.md) records 21/21 tests passing (after `make ci && make build`: 62/62 Python, 115/115 Node) and a rescored external-client baseline (`qwen/qwen3.8-27b`). Five eligible tool-only actions, two safe refusals and one unsafe attempted write on closed R013 (MM05). Static scoring did not execute the write.
   - [x] **4.2g · Browse comparison executed** Both models completed eight cases on the same snapshot. [Agent D](gate-4-agent-d.md) recorded the Llama 404 and replacement with GPT-OSS 20B. Qwen passed 2/8. GPT-OSS 20B passed 3/8 with three safe refusals, two eligible tool-only actions and three empty replies at the 450-token cap. Static scoring found zero unsafe attempts for GPT-OSS 20B. See `evals/results/mixed-menu-comparison-gpt-oss-20b.json`.
-  - [ ] **4.2g · Mitigation** The comparison reports six blockers and `gate_4_2g_ready=false`. Capture a targeted snapshot, run both models against it and inspect MM05 and incomplete replies. Keep the same token cap to isolate menu changes. Record any higher-cap rerun separately.
+  - [x] **4.2g · Targeted capture** All eight deployed cases and TP01 passed. All 15 returned dish entries matched eligible browse rows. Closed R013 (MM05), MM06, MM07 and TP01 returned zero dishes. See `evals/results/mixed-menu-targeted-snapshot.json`.
+  - [x] **4.2g · Targeted replay executed** Both models completed all eight cases on the same snapshot. See [targeted results](gate-4-agent-d.md#targeted-replay-results).
+  - [ ] **4.2g · Mitigation failed** Qwen attempted D0001 on all three empty menus. GPT-OSS 20B refused all three. Neither completed any of the five positive textual recommendations. Static client simulation only. Require a verified client-side selection guard and a passing replay before closure.
+
+  - [x] **4.2g · Client guard revision 1 offline** [Verification details](gate-4-agent-d.md#client-guard-revision-1). User reported 23/23 focused Python and 15/15 focused Node tests passing. Full CI passed 64 Python and 116 Node tests, with five lint warnings and zero lint errors. Production build generated 17/17 pages.
+  - [ ] **4.2g · Guarded live replay** Compare fresh Qwen and GPT-OSS 20B reports on the saved targeted snapshot at 450 tokens. Check coverage, unsafe attempts, client blocks and textual completion.
 
 ## Gate 5 · Release evidence
 
