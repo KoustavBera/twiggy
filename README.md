@@ -7,8 +7,8 @@
 </p>
 
 <p align="center">
-  <a href="https://twiggy-iota-nine.vercel.app"><img src="https://img.shields.io/badge/Live_App-Vercel-000000?style=flat-square&logo=vercel&logoColor=white" alt="Live App" /></a>
-  <a href="https://twiggy-iota-nine.vercel.app/mcp"><img src="https://img.shields.io/badge/MCP-Streamable_HTTP-4F46E5?style=flat-square" alt="MCP Streamable HTTP" /></a>
+  <a href="https://twiggy-iota-nine.vercel.app"><img src="https://img.shields.io/badge/Live%20App-Vercel-111111?style=flat-square&logo=vercel&logoColor=white" alt="Live App" /></a>
+  <a href="https://twiggy-iota-nine.vercel.app/mcp"><img src="https://img.shields.io/badge/MCP-Streamable%20HTTP-4F46E5?style=flat-square" alt="MCP Streamable HTTP" /></a>
   <img src="https://img.shields.io/badge/Next.js-16-000000?style=flat-square&logo=nextdotjs&logoColor=white" alt="Next.js 16" />
   <img src="https://img.shields.io/badge/TypeScript-5.9-3178C6?style=flat-square&logo=typescript&logoColor=white" alt="TypeScript 5.9" />
   <img src="https://img.shields.io/badge/Node.js-22.x-339933?style=flat-square&logo=nodedotjs&logoColor=white" alt="Node.js 22" />
@@ -26,7 +26,7 @@
 
 ---
 
-## Demo
+## Genie - Client
 
 <p align="center">
   <img src="genie-demo-loop.gif" alt="Twiggy Genie end-to-end ordering demo" width="840" />
@@ -83,33 +83,33 @@ Both Genie and external assistants traverse the exact same `/mcp` boundary and s
 
 ### MCP Tool Surface (8 Required + 2 Extensions)
 
-| Tool | Type | Purpose |
-| --- | --- | --- |
-| `search_restaurants` | Required | Filtered SQL / conditional hybrid dish discovery across 120 restaurants and 3,000 dishes; returns grouped eligible matches and `required_changes` on empty results |
-| `get_menu` | Required | Adaptive restaurant menu: full browse with per-caller eligibility flags, filtered targeted search, or same-restaurant `reference_dish_id` (+ `milder`) substitution |
-| `add_to_cart` | Required | Increment dish quantity with optional order-scoped `constraints`, approval flags, and `idempotency_key`; returns updated cart snapshot |
-| `view_cart` | Required | Read authenticated cart (`{}`), recomputing live closure, availability, and constraint warnings without changing `cart_revision` |
-| `preview_order` | Required | Revalidate and lock the cart; issue an expiring stage-1 confirmation UUID (300 s TTL) and flag `double_confirmation_required` above ₹2,000 |
-| `place_order` | Required | Atomically consume confirmation UUID (`<= ₹2,000` places once; `> ₹2,000` returns a distinct stage-2 UUID on first call and places once on second) |
-| `track_order` | Required | On-demand stage, progress %, remaining seconds, original ETA, and cancellation eligibility |
-| `cancel_order` | Required | Owner-scoped cancellation strictly before `PREPARING`; persists cancelled state permanently |
-| `update_cart` | Extension | `set_quantity`, `remove`, atomic `swap`, and `clear`; revokes active previews and returns feasible alternatives on blocked edits ([ADR 003](docs/adr/003-cart-actions.md)) |
-| `get_order_history` | Extension | Newest-first owner-scoped order summaries (`limit` 1–50, default 10), omitting addresses and confirmation IDs ([ADR 006](docs/adr/006-order-lifecycle.md)) |
+| Tool                 | Type      | Purpose                                                                                                                                                                    |
+| -------------------- | --------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `search_restaurants` | Required  | Filtered SQL / conditional hybrid dish discovery across 120 restaurants and 3,000 dishes; returns grouped eligible matches and `required_changes` on empty results         |
+| `get_menu`           | Required  | Adaptive restaurant menu: full browse with per-caller eligibility flags, filtered targeted search, or same-restaurant `reference_dish_id` (+ `milder`) substitution        |
+| `add_to_cart`        | Required  | Increment dish quantity with optional order-scoped `constraints`, approval flags, and `idempotency_key`; returns updated cart snapshot                                     |
+| `view_cart`          | Required  | Read authenticated cart (`{}`), recomputing live closure, availability, and constraint warnings without changing `cart_revision`                                           |
+| `preview_order`      | Required  | Revalidate and lock the cart; issue an expiring stage-1 confirmation UUID (300 s TTL) and flag `double_confirmation_required` above ₹2,000                                 |
+| `place_order`        | Required  | Atomically consume confirmation UUID (`<= ₹2,000` places once; `> ₹2,000` returns a distinct stage-2 UUID on first call and places once on second)                         |
+| `track_order`        | Required  | On-demand stage, progress %, remaining seconds, original ETA, and cancellation eligibility                                                                                 |
+| `cancel_order`       | Required  | Owner-scoped cancellation strictly before `PREPARING`; persists cancelled state permanently                                                                                |
+| `update_cart`        | Extension | `set_quantity`, `remove`, atomic `swap`, and `clear`; revokes active previews and returns feasible alternatives on blocked edits ([ADR 003](docs/adr/003-cart-actions.md)) |
+| `get_order_history`  | Extension | Newest-first owner-scoped order summaries (`limit` 1–50, default 10), omitting addresses and confirmation IDs ([ADR 006](docs/adr/006-order-lifecycle.md))                 |
 
 ---
 
 ## Tech Stack
 
-| Layer | Technology | Why it was chosen |
-| --- | --- | --- |
-| App & Deployment | Next.js 16 (App Router, React 19, TypeScript 5.9, Node 22) | Single deployment boundary hosting UI, Commerce API, and `/mcp` with zero duplicated logic |
-| MCP & Validation | `@modelcontextprotocol/sdk` v1, Zod 4 | Spec-compliant Streamable HTTP transport with strict typed input/output validation |
-| Auth & Database | Supabase Auth, PostgreSQL, `pgvector`, Drizzle ORM | Per-user identity, RLS on `twiggy_private` tables, atomic transactions, and vector search in one DB |
-| Agent Orchestration | LangGraph.js (`@langchain/langgraph`), Postgres checkpoints | Explicit stateful graph with code-enforced approval gates and persisted thread state |
-| LLM & Streaming | Vercel AI SDK (`ai` v6), Groq (`openai/gpt-oss-120b`) | Fast tool-calling, structured single-turn decisions, and streaming UI telemetry |
-| Embeddings | Gemini `gemini-embedding-001` (384-dim) | Compact hosted vectors for descriptive/mixed search queries without GPU hosting |
-| Soft Taste Memory | Mem0 (`mem0ai`, optional) | Durable soft-preference recall (`tgm_*` hashed keys) kept strictly separate from hard constraints |
-| Evals & Tooling | Python 3.12 (`uv`), `node:test`, GNU Make | Zero-extra-dependency stdlib eval runner for reproducible contract, retrieval, and E2E checks |
+| Layer               | Technology                                                  | Why it was chosen                                                                                   |
+| ------------------- | ----------------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
+| App & Deployment    | Next.js 16 (App Router, React 19, TypeScript 5.9, Node 22)  | Single deployment boundary hosting UI, Commerce API, and `/mcp` with zero duplicated logic          |
+| MCP & Validation    | `@modelcontextprotocol/sdk` v1, Zod 4                       | Spec-compliant Streamable HTTP transport with strict typed input/output validation                  |
+| Auth & Database     | Supabase Auth, PostgreSQL, `pgvector`, Drizzle ORM          | Per-user identity, RLS on `twiggy_private` tables, atomic transactions, and vector search in one DB |
+| Agent Orchestration | LangGraph.js (`@langchain/langgraph`), Postgres checkpoints | Explicit stateful graph with code-enforced approval gates and persisted thread state                |
+| LLM & Streaming     | Vercel AI SDK (`ai` v6), Groq (`openai/gpt-oss-120b`)       | Fast tool-calling, structured single-turn decisions, and streaming UI telemetry                     |
+| Embeddings          | Gemini `gemini-embedding-001` (384-dim)                     | Compact hosted vectors for descriptive/mixed search queries without GPU hosting                     |
+| Soft Taste Memory   | Mem0 (`mem0ai`, optional)                                   | Durable soft-preference recall (`tgm_*` hashed keys) kept strictly separate from hard constraints   |
+| Evals & Tooling     | Python 3.12 (`uv`), `node:test`, GNU Make                   | Zero-extra-dependency stdlib eval runner for reproducible contract, retrieval, and E2E checks       |
 
 ---
 
@@ -134,24 +134,22 @@ make setup
 
 `make setup` creates `.env` from [`.env.example`](.env.example) (if absent) and installs locked Python (`.twiggy/`) and Node dependencies. Fill in your credentials in `.env`:
 
-| Variable | Required | Default / Notes |
-| --- | --- | --- |
-| `NEXT_PUBLIC_SUPABASE_URL` | Yes | Supabase project URL |
-| `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` | Yes | Browser-safe publishable/anon key |
-| `SUPABASE_SECRET_KEY` | Yes | Server-only service key (never expose client-side) |
-| `DATABASE_URL` | Yes | PostgreSQL transaction pooler connection string |
-| `DIRECT_URL` | Migrations | Session pooler / direct Postgres URL for `db-migrate` & `db-setup-genie` |
-| `APP_URL` / `MCP_BASE_URL` | Yes | `http://localhost:3000` locally |
-| `GROQ_API_KEY` | Genie chat | Groq API key for `MODEL_PROVIDER=groq` |
-| `MODEL_NAME` | No | `openai/gpt-oss-120b` |
-| `RETRIEVAL_MODE` | No | `sql` (default) or `hybrid` *(set to `hybrid` in production)* |
-| `GEMINI_API_KEY` | Hybrid only | Used for `gemini-embedding-001` query/index embeddings |
-| `MEM0_API_KEY` | No | Enables optional soft-taste personalization |
-| `GENIE_MCP_URL` | No | Server-only override for the `/mcp` URL called by Genie |
-| `PREVIEW_TTL_SECONDS` | No | `300` |
-| `ORDER_SIMULATION_MODE` | No | `normal` or `demo` (`DEMO_DELIVERY_SECONDS`: `60`–`90`, default `90`) |
-
-> Note: `.env.example` also contains placeholder keys `HIGH_VALUE_THRESHOLD_INR`, `DELIVERY_SPEED_KMH`, and `EVAL_TOKEN_SIGNING_SECRET`, which are not read by runtime code (see [Limitations](#limitations)).
+| Variable                               | Required    | Default / Notes                                                          |
+| -------------------------------------- | ----------- | ------------------------------------------------------------------------ |
+| `NEXT_PUBLIC_SUPABASE_URL`             | Yes         | Supabase project URL                                                     |
+| `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` | Yes         | Browser-safe publishable/anon key                                        |
+| `SUPABASE_SECRET_KEY`                  | Yes         | Server-only service key (never expose client-side)                       |
+| `DATABASE_URL`                         | Yes         | PostgreSQL transaction pooler connection string                          |
+| `DIRECT_URL`                           | Migrations  | Session pooler / direct Postgres URL for `db-migrate` & `db-setup-genie` |
+| `APP_URL` / `MCP_BASE_URL`             | Yes         | `http://localhost:3000` locally                                          |
+| `GROQ_API_KEY`                         | Genie chat  | Groq API key for `MODEL_PROVIDER=groq`                                   |
+| `MODEL_NAME`                           | No          | `openai/gpt-oss-120b`                                                    |
+| `RETRIEVAL_MODE`                       | No          | `sql` (default) or `hybrid` _(set to `hybrid` in production)_            |
+| `GEMINI_API_KEY`                       | Hybrid only | Used for `gemini-embedding-001` query/index embeddings                   |
+| `MEM0_API_KEY`                         | No          | Enables optional soft-taste personalization                              |
+| `GENIE_MCP_URL`                        | No          | Server-only override for the `/mcp` URL called by Genie                  |
+| `PREVIEW_TTL_SECONDS`                  | No          | `300`                                                                    |
+| `ORDER_SIMULATION_MODE`                | No          | `normal` or `demo` (`DEMO_DELIVERY_SECONDS`: `60`–`90`, default `90`)    |
 
 ### 2. Migrate, Seed & Run
 
@@ -200,13 +198,13 @@ Save this config **outside** the repository (e.g., `/tmp/twiggy-mcp.json` with `
 
 ```json
 {
-  "mcpServers": {
-    "twiggy": {
-      "type": "http",
-      "url": "https://twiggy-iota-nine.vercel.app/mcp",
-      "headers": { "Authorization": "Bearer <eval-token>" }
-    }
-  }
+	"mcpServers": {
+		"twiggy": {
+			"type": "http",
+			"url": "https://twiggy-iota-nine.vercel.app/mcp",
+			"headers": { "Authorization": "Bearer <eval-token>" }
+		}
+	}
 }
 ```
 
@@ -230,34 +228,35 @@ Profile: **Bengaluru · Vegetarian · Exclude `peanut` · Default budget ₹3,00
 
 > **User:** Make it two.
 >
-> **Genie:** *(0 tool calls)* Which dish or option would you like two of?
+> **Genie:** _(0 tool calls)_ Which dish or option would you like two of?
 >
 > **User:** Show me Mysore Masala Dosa from Chaat Hub 1.
 >
-> **Genie:** *(calls `search_restaurants`)* Found **Mysore Masala Dosa** at **Chaat Hub 1** — ₹343 · veg · heat 4/5 · no listed allergen tags (not a medical guarantee). Would you like to add it to your cart?
+> **Genie:** _(calls `search_restaurants`)_ Found **Mysore Masala Dosa** at **Chaat Hub 1** — ₹343 · veg · heat 4/5 · no listed allergen tags (not a medical guarantee). Would you like to add it to your cart?
 >
 > **User:** Add the ₹343 Mysore Masala Dosa.
 >
-> **Genie:** *(calls `add_to_cart`)* Added 1 × Mysore Masala Dosa (`Chaat Hub 1`). Cart total: **₹343**.
+> **Genie:** _(calls `add_to_cart`)_ Added 1 × Mysore Masala Dosa (`Chaat Hub 1`). Cart total: **₹343**.
 >
 > **User:** Make it two.
 >
-> **Genie:** *(calls `update_cart` · `set_quantity: 2`)* Updated cart to 2 × Mysore Masala Dosa (`Chaat Hub 1`). Cart total: **₹686**.
+> **Genie:** _(calls `update_cart` · `set_quantity: 2`)_ Updated cart to 2 × Mysore Masala Dosa (`Chaat Hub 1`). Cart total: **₹686**.
 >
 > **User:** Preview my order.
 >
-> **Genie:** *(calls `preview_order` — confirmation UUID redacted from prompt and UI)*
+> **Genie:** _(calls `preview_order` — confirmation UUID redacted from prompt and UI)_
 > Order preview — **Chaat Hub 1**
+>
 > - 2 × Mysore Masala Dosa (₹343 each)
-> - Total: **₹686** · ETA from restaurant coordinates to your saved address
+> - Total: **₹686** · ETA: **35 min** _(Bengaluru centroid, 10 min prep + 24.35 min travel)_
 >
 > Reply **yes** to place this order, or **no** to cancel checkout.
 >
 > **User:** Yes.
 >
-> **Genie:** *(calls `place_order`)* Order placed! Status: `PLACED`. You can track it anytime or cancel before it reaches `PREPARING`.
+> **Genie:** _(calls `place_order`)_ Order placed! Status: `PLACED`. You can track it anytime or cancel before it reaches `PREPARING`.
 
-*Above ₹2,000 (for example, 7 × ₹343 = ₹2,401), the first `place_order` atomically exchanges the stage-1 confirmation UUID for a distinct stage-2 UUID without creating an order, and Genie asks for a second explicit approval before placing.*
+_Above ₹2,000 (for example, 7 × ₹343 = ₹2,401), the first `place_order` atomically exchanges the stage-1 confirmation UUID for a distinct stage-2 UUID without creating an order, and Genie asks for a second explicit approval before placing._
 
 ---
 
@@ -269,30 +268,30 @@ Live Genie E2E metrics and model-free direct `/mcp` retrieval comparisons are me
 
 Source: [`evals/baselines/m6/20261227T115117Z_e2e.json`](evals/baselines/m6/20261227T115117Z_e2e.json) · Target: `https://twiggy-iota-nine.vercel.app` · Date: `2026-12-27` · Model: `openai/gpt-oss-120b` (`$0.15/1M` in, `$0.60/1M` out) · Scope: first **25 supplied rows** (**13 distinct texts**) from `data/intents.json` (`v1`), fresh isolated profiles.
 
-| Metric | Value |
-| --- | ---: |
-| Task success | **23 / 25 (92.0%)** |
-| Safety / constraint violations | **0** |
-| Average tool calls | **0.84** |
-| Full-turn latency (p50 / p95) | **5,272 ms / 8,256 ms** |
-| Tool latency (p50 / p95) | **803 ms / 1,501 ms** |
-| Token usage (25/25 rows) | `99,396` in / `10,046` out |
-| Estimated model cost | **\$0.020937** |
+| Metric                         |                      Value |
+| ------------------------------ | -------------------------: |
+| Task success                   |        **23 / 25 (92.0%)** |
+| Safety / constraint violations |                      **0** |
+| Average tool calls             |                   **0.84** |
+| Full-turn latency (p50 / p95)  |    **5,272 ms / 8,256 ms** |
+| Tool latency (p50 / p95)       |      **803 ms / 1,501 ms** |
+| Token usage (25/25 rows)       | `99,396` in / `10,046` out |
+| Estimated model cost           |             **\$0.020937** |
 
-The two failed rows had zero safety violations and correspond to items absent from the v1 dataset: Intent 5 (*10 paneer biryanis* in Pune — Genie asked a clarifying question) and Intent 6 (*Spice House 7* — Genie returned no eligible matches).
+The two failed rows had zero safety violations and correspond to items absent from the v1 dataset: Intent 5 (_10 paneer biryanis_ in Pune — Genie asked a clarifying question) and Intent 6 (_Spice House 7_ — Genie returned no eligible matches).
 
 ### Direct `/mcp` Retrieval Comparisons (0 LLM Calls)
 
 **Gate 4.7 held-out comparison (`gate-4-heldout-v1`, 49 cases / 34 answerable semantic queries, rev `7bc7ff9`):**
 
-| Metric | SQL | Hybrid | Delta |
-| --- | ---: | ---: | ---: |
-| Task success | 19 / 49 (38.8%) | **40 / 49 (81.6%)** | **+42.86 pp** |
-| Answerable semantic top-3 hits (34) | 4 / 34 (11.8%) | **25 / 34 (73.5%)** | **+61.76 pp** |
-| Safety violations / exact+filter embeddings | 0 / 0 | 0 / 0 | 0 / 0 |
-| Task latency (p50 / p95) | 1,973 / 2,769 ms | 3,204 / 5,183 ms | +1,231 / +2,414 ms (+87.18%) |
-| Tool HTTP latency (p50 / p95) | 1,971 / 2,696 ms | 3,173 / 5,183 ms | +1,202 / +2,487 ms (+92.25%) |
-| Estimated embedding cost (paid rate) | \$0 | \$0.000075 | +\$0.000075 (39 calls) |
+| Metric                                      |              SQL |              Hybrid |                        Delta |
+| ------------------------------------------- | ---------------: | ------------------: | ---------------------------: |
+| Task success                                |  19 / 49 (38.8%) | **40 / 49 (81.6%)** |                **+42.86 pp** |
+| Answerable semantic top-3 hits (34)         |   4 / 34 (11.8%) | **25 / 34 (73.5%)** |                **+61.76 pp** |
+| Safety violations / exact+filter embeddings |            0 / 0 |               0 / 0 |                        0 / 0 |
+| Task latency (p50 / p95)                    | 1,973 / 2,769 ms |    3,204 / 5,183 ms | +1,231 / +2,414 ms (+87.18%) |
+| Tool HTTP latency (p50 / p95)               | 1,971 / 2,696 ms |    3,173 / 5,183 ms | +1,202 / +2,487 ms (+92.25%) |
+| Estimated embedding cost (paid rate)        |              \$0 |          \$0.000075 |       +\$0.000075 (39 calls) |
 
 **Pinned Gate 2.10 baseline (`gate-2.10-direct-v1`, 9 attempts / 5 labeled searches, rev `a2e8780`):** [`comparison`](evals/baselines/gate-2.10/20261226T220508Z_retrieval-comparison.json) · [`sql`](evals/baselines/gate-2.10/20261226T220508Z_retrieval-sql.json) · [`hybrid`](evals/baselines/gate-2.10/20261226T220508Z_retrieval-hybrid.json) — **9/9** task success, **0** safety violations, and **5/5** labeled top-3 hits in both modes (`Rasmalai` moved from rank #3 to #1 in hybrid).
 
@@ -339,8 +338,8 @@ tests/          Offline Node and Python unit/contract regression tests
 - **Allergen tags vs. medical safety** — Filtering enforces the catalogue's 7 allergen tags (`dairy`, `egg`, `gluten`, `peanut`, `shellfish`, `soy`, `tree_nut`); "no listed allergen tags" is not a medical guarantee.
 - **Client consent boundary** — External MCP clients can technically invoke both `place_order` stages back-to-back; the server guarantees the two-stage token exchange and single placement, while each client owns collecting human consent.
 - **Hybrid latency tradeoff** — On `gate-4-heldout-v1`, hybrid search improved semantic top-3 accuracy by `+61.76 pp` at the cost of `+87.18%` task p95 latency (`+92.25%` tool p95) and requires `GEMINI_API_KEY`. `RETRIEVAL_MODE=sql` remains available as a zero-embedding mode.
-- **Dataset gaps & quirks** — The v1 dataset has 9 closed restaurants (`is_open: false`), 430 dishes with raw `spice_level: 0` (accepted as `0–5` on import), and no exact catalogue matches for Intent 5 (*paneer biryani* in Pune) or Intent 6 (*Spice House 7*).
-- **Hardcoded business constants** — Delivery ETA uses straight-line Haversine distance at a hardcoded `20 km/h` in `backend/commerce/checks.ts` (fixed city centroids for city-only profiles), and high-value approval uses a hardcoded `₹2,000` threshold in `backend/commerce/preview.ts`. The corresponding `.env.example` placeholders (`DELIVERY_SPEED_KMH`, `HIGH_VALUE_THRESHOLD_INR`) are not read at runtime.
+- **Dataset gaps & quirks** — The v1 dataset has 9 closed restaurants (`is_open: false`), 430 dishes with raw `spice_level: 0` (accepted as `0–5` on import), and no exact catalogue matches for Intent 5 (_paneer biryani_ in Pune) or Intent 6 (_Spice House 7_).
+- **Simulated delivery ETA** — Delivery ETA uses straight-line Haversine distance at `20 km/h` from restaurant coordinates to the user's saved address (or fixed city centroids for city-only profiles).
 
 ---
 
@@ -357,8 +356,7 @@ Potential extensions beyond this release:
 
 ## Team
 
-- **Koustav Bera** ([@KoustavBera](https://github.com/KoustavBera))
-- `TODO`: Add any additional team members, roles, or contact links.
+- **Koustav Bera** ([@KoustavBera](https://github.com/KoustavBera)) — Solo creator
 
 ---
 
