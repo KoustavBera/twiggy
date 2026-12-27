@@ -10,6 +10,12 @@ Guidance for AI coding agents and contributors working in **Twiggy Genie**. Keep
 4. Add a failing regression test for the behavior under change, implement the smallest fix, then run the targeted test and `make ci`. For app changes also run `make build`. Report what ran, what was unavailable and any remaining gate failures.
 5. **Default to direct `/mcp` testing (no Groq calls).** Verify all commerce, auth, isolation, filter, hybrid-retrieval, menu, cart, checkout, and regression checks directly against `/mcp` (or offline unit tests). Do **not** invoke the free-tier Groq API for routine testing because its quota can be exhausted. Run live Groq-backed Genie replays only when the user explicitly requests one or for final M4/M6 release evals (with rate-limit pacing), and never claim a direct `/mcp` check verified Genie LLM behavior. The offline suite cannot establish deployed auth, isolation, checkout safety or agent quality. A runner reporting an unimplemented mode is a blocker for that gate.
 
+### Keep verification short
+
+- Run the required checks and reuse existing focused tests. When a browser, OAuth, Inspector, or similar check is quicker for the user to do manually, hand it off with the exact steps and expected results.
+- Keep optional browser automation to one short attempt. If setup or the flow blocks, report where it stopped and hand off the remaining checks. Ask before spending more time on browser infrastructure, provider simulations, or repeated retries.
+- Record what passed and what still needs manual verification. Leave unverified roadmap and checklist items open.
+
 ### Python and credentials
 
 - Use UV and Python 3.12 in `.twiggy/`. Make calls `.twiggy/bin/python` directly. For interactive use, `source .twiggy/bin/activate` is optional. Avoid bare pip, `uv sync` and implicit `.venv` creation.
