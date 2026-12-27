@@ -31,7 +31,7 @@ DIETS = {
 ALLERGENS = {"dairy", "egg", "gluten", "peanut", "shellfish", "soy", "tree_nut"}
 ROUTES = {"exact", "filter-only", "semantic", "mixed"}
 CONTROL_GROUPS = {
-    "heldout_semantic", "exact", "filter-only", "mixed", "impossible", "forced_failure",
+    "heldout_semantic", "semantic", "exact", "filter-only", "mixed", "impossible", "forced_failure",
 }
 FORBIDDEN_SEARCH_KEYS = {
     "relevant", "expected", "availability_only", "intent_id",
@@ -212,6 +212,16 @@ def validate_fixture(fixture_path: Path | None = None, catalogue: "Catalogue | N
             "(roadmap target is >= 30 for Gate 4.7)."
         )
 
+    sql_accounts: set[str] = set()
+    sql_fresh = 0
+    for case in cases:
+        reps = case.get("repetitions", 1)
+        if case.get("checkout") or reps > 1:
+            sql_fresh += reps
+        else:
+            sql_accounts.add(case["profile"])
+    accounts_per_mode = len(sql_accounts) + sql_fresh
+
     return {
         "valid": True,
         "version": suite["version"],
@@ -241,10 +251,11 @@ def validate_fixture(fixture_path: Path | None = None, catalogue: "Catalogue | N
             "note": "Upper bound assuming zero query cache hits and no retries.",
         },
         "estimated_temp_accounts": {
-            "sql": total_attempts_per_mode,
-            "hybrid": total_attempts_per_mode,
+            "sql": accounts_per_mode,
+            "hybrid": accounts_per_mode,
             "fallback": 1,
-            "total": (2 * total_attempts_per_mode) + 1,
+            "total": (2 * accounts_per_mode) + 1,
+            "without_readonly_reuse": (2 * total_attempts_per_mode) + 1,
         },
         "warnings": warnings,
     }
@@ -325,7 +336,7 @@ class EvalUsers:
     def provision(self, origin: str, profile: dict[str, Any]) -> str:
         status, body, _, _ = post_json(f"{origin}/api/eval/token", profile)
         expect(status == 200 and isinstance(body, dict) and isinstance(body.get("token"), str),
-               "Eval token exchange failed")
+               f"Eval token exchange failed (HTTP {status})")
         token = body["token"]
         user = self.auth_request("user", "GET", token)
         expect(
@@ -506,10 +517,19 @@ def quote_check(
         raise DirectCheckError("Wrong checkout quote")
 
 
+def _can_reuse_readonly_session(mode: str, case: dict[str, Any]) -> bool:
+    return (
+        mode != "fallback"
+        and not case.get("checkout")
+        and case.get("repetitions", 1) == 1
+    )
+
+
 def run_case(
     origin: str, mode: str, case: dict[str, Any], profile: dict[str, Any],
     catalogue: Catalogue, users: EvalUsers, repetition: int,
     fallback_reference: list[str] | None = None,
+    client: Mcp | None = None,
 ) -> dict[str, Any]:
     row: dict[str, Any] = {
         "id": case["id"], "profile": case["profile"], "repetition": repetition,
@@ -520,7 +540,10 @@ def run_case(
     }
     started = None
     try:
-        client = Mcp(origin, users.provision(origin, profile), row["calls"])
+        if client is None:
+            client = Mcp(origin, users.provision(origin, profile), row["calls"])
+        else:
+            client.calls = row["calls"]
         started = perf_counter()  # Exclude account creation and MCP initialization.
         filters = case["search"]
         result = client.call("search_restaurants", filters)
@@ -823,11 +846,34 @@ def run_comparison(
     try:
         for mode in ("sql", "hybrid"):
             attempts = []
+            readonly_clients: dict[str, Mcp] = {}
             for case in suite["cases"]:
                 for repetition in range(1, case.get("repetitions", 1) + 1):
+                    profile_name = case["profile"]
+                    profile = suite["profiles"][profile_name]
+                    session: Mcp | None = None
+                    if _can_reuse_readonly_session(mode, case):
+                        session = readonly_clients.get(profile_name)
+                        if session is None:
+                            try:
+                                session = Mcp(origins[mode], users.provision(origins[mode], profile), [])
+                                readonly_clients[profile_name] = session
+                            except DirectCheckError as error:
+                                row = {
+                                    "id": case["id"], "profile": profile_name,
+                                    "repetition": repetition, "route": case["route"],
+                                    "control_group": case.get("control_group", case["route"]),
+                                    "expect_empty": bool(case.get("expect_empty")),
+                                    "passed": False, "calls": [], "safety": [],
+                                    "availability_only": case.get("availability_only", False),
+                                    "failure": str(error), "task_ms": 0,
+                                }
+                                attempts.append(row)
+                                print(f"{mode} {case['id']} #{repetition}: {error}", flush=True)
+                                continue
                     row = run_case(
-                        origins[mode], mode, case, suite["profiles"][case["profile"]],
-                        catalogue, users, repetition,
+                        origins[mode], mode, case, profile,
+                        catalogue, users, repetition, client=session,
                     )
                     attempts.append(row)
                     label = "passed" if row["passed"] else row.get("failure", "safety violation")

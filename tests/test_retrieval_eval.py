@@ -14,6 +14,7 @@ from retrieval_eval import (  # noqa: E402
     ROOT,
     Catalogue,
     Mcp,
+    _can_reuse_readonly_session,
     build_release_targets,
     main,
     metrics,
@@ -90,6 +91,8 @@ class RetrievalEvalTest(unittest.TestCase):
         self.assertGreaterEqual(summary["distinct_answerable_semantic_queries"], 30)
         self.assertEqual(summary["warnings"], [])
         self.assertEqual(summary["estimated_embedding_calls"]["exact_and_filter_only"], 0)
+        self.assertEqual(summary["estimated_temp_accounts"]["total"], 21)
+        self.assertEqual(summary["estimated_temp_accounts"]["without_readonly_reuse"], 99)
         self.assertEqual(
             summary["by_control_group"],
             {
@@ -279,3 +282,41 @@ class RetrievalEvalTest(unittest.TestCase):
     def test_cli_validate_only_exits_cleanly_or_fails_missing(self):
         self.assertEqual(main(["--validate", str(HELDOUT_FIXTURE)]), 0)
         self.assertEqual(main(["--validate", str(ROOT / "evals/datasets/does-not-exist.json")]), 1)
+
+    def test_readonly_session_reuse_policy_and_call_isolation(self):
+        self.assertTrue(_can_reuse_readonly_session("sql", {"id": "a"}))
+        self.assertTrue(_can_reuse_readonly_session("hybrid", {"id": "a"}))
+        self.assertFalse(_can_reuse_readonly_session("fallback", {"id": "a"}))
+        self.assertFalse(_can_reuse_readonly_session("sql", {"id": "a", "checkout": "approve"}))
+        self.assertFalse(_can_reuse_readonly_session("hybrid", {"id": "a", "repetitions": 2}))
+
+        cat = Catalogue()
+        profile = {"city": "Bengaluru", "diet": "veg", "allergens": ["peanut"], "budget": 500}
+        case = {
+            "id": "imp-sem",
+            "profile": "blr",
+            "route": "semantic",
+            "control_group": "impossible",
+            "search": {"preference": "warm lentil stew", "max_total": 1},
+            "expect_empty": True,
+            "availability_only": True,
+        }
+        client = Mcp.__new__(Mcp)
+        client.calls = [{"tool": "stale_previous_call"}]
+        client.request_id = 0
+
+        def fake_rpc(self, method, params):
+            return ({
+                "structuredContent": {"restaurants": []},
+                "_meta": {"twiggy/retrieval": {
+                    "route": "semantic", "source": "sql", "cache": "miss", "embedding_calls": 1,
+                }},
+            }, 15, 120)
+
+        with patch.object(Mcp, "rpc", fake_rpc):
+            row = run_case(
+                "http://127.0.0.1:3112", "hybrid", case, profile, cat, None, 1, client=client,  # type: ignore[arg-type]
+            )
+        self.assertTrue(row["passed"])
+        self.assertEqual(len(row["calls"]), 1)
+        self.assertEqual(row["calls"][0]["tool"], "search_restaurants")
