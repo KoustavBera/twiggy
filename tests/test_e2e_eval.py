@@ -506,6 +506,7 @@ class E2eEvalTests(unittest.TestCase):
 
         with (
             patch.object(e2e_eval, "_http_post_json", side_effect=fake_post),
+            patch.object(e2e_eval, "_get_git_commit", return_value="deadbeef1234"),
             patch.object(e2e_eval.time, "sleep", side_effect=lambda s: sleeps.append(s)),
         ):
             report = e2e_eval.run_e2e(

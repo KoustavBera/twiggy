@@ -1,0 +1,1329 @@
+{
+  "version": "gate-4-heldout-v1",
+  "description": "Independent catalogue-labeled held-out retrieval comparison suite. Excludes Phase 2 dev/sample probes and Gate 2.10 probes.",
+  "profiles": {
+    "blr_veg_peanut": {
+      "city": "Bengaluru",
+      "diet": "veg",
+      "allergens": [
+        "peanut"
+      ],
+      "budget": 500
+    },
+    "blr_nonveg": {
+      "city": "Bengaluru",
+      "diet": "nonveg",
+      "allergens": [],
+      "budget": 600
+    },
+    "mum_nonveg_shellfish": {
+      "city": "Mumbai",
+      "diet": "nonveg",
+      "allergens": [
+        "shellfish"
+      ],
+      "budget": 800
+    },
+    "mum_jain_peanut": {
+      "city": "Mumbai",
+      "diet": "jain",
+      "allergens": [
+        "peanut"
+      ],
+      "budget": 500
+    },
+    "del_nonveg_egg": {
+      "city": "Delhi",
+      "diet": "nonveg",
+      "allergens": [
+        "egg"
+      ],
+      "budget": 800
+    },
+    "del_veg_gluten": {
+      "city": "Delhi",
+      "diet": "veg",
+      "allergens": [
+        "gluten"
+      ],
+      "budget": 500
+    },
+    "hyd_egg_dairy": {
+      "city": "Hyderabad",
+      "diet": "eggetarian",
+      "allergens": [
+        "dairy"
+      ],
+      "budget": 600
+    },
+    "hyd_nonveg_treenut": {
+      "city": "Hyderabad",
+      "diet": "nonveg",
+      "allergens": [
+        "tree_nut"
+      ],
+      "budget": 700
+    },
+    "chn_nonveg_soy": {
+      "city": "Chennai",
+      "diet": "nonveg",
+      "allergens": [
+        "soy"
+      ],
+      "budget": 800
+    },
+    "pun_veg_dairy": {
+      "city": "Pune",
+      "diet": "veg",
+      "allergens": [
+        "dairy"
+      ],
+      "budget": 500
+    }
+  },
+  "cases": [
+    {
+      "id": "sem-black-lentils",
+      "profile": "blr_veg_peanut",
+      "route": "semantic",
+      "control_group": "heldout_semantic",
+      "search": {
+        "preference": "rich buttery slow-cooked black lentils"
+      },
+      "relevant": [
+        "D0605",
+        "D0608",
+        "D0622",
+        "D1054",
+        "D1057",
+        "D1061",
+        "D1068",
+        "D1207",
+        "D1213",
+        "D1807",
+        "D1808",
+        "D1809",
+        "D2409",
+        "D2412",
+        "D2413",
+        "D2414"
+      ]
+    },
+    {
+      "id": "sem-stuffed-potato-flatbread",
+      "profile": "blr_veg_peanut",
+      "route": "semantic",
+      "control_group": "heldout_semantic",
+      "search": {
+        "preference": "pan-toasted wheat flatbread stuffed with spiced potato"
+      },
+      "relevant": [
+        "D0603",
+        "D0609",
+        "D1059",
+        "D1224",
+        "D1225",
+        "D1801",
+        "D1803",
+        "D1818",
+        "D1822",
+        "D2402",
+        "D2406",
+        "D2410",
+        "D2417"
+      ]
+    },
+    {
+      "id": "sem-chickpea-puffed-bread",
+      "profile": "blr_veg_peanut",
+      "route": "semantic",
+      "control_group": "heldout_semantic",
+      "search": {
+        "preference": "tangy chickpea curry served with puffy fried bread"
+      },
+      "relevant": [
+        "D0607",
+        "D0617",
+        "D0623",
+        "D0624",
+        "D1060",
+        "D1065",
+        "D1066",
+        "D1075",
+        "D1203",
+        "D1209",
+        "D1221",
+        "D1812",
+        "D1814",
+        "D1820",
+        "D1821",
+        "D2401",
+        "D2405",
+        "D2408",
+        "D2421"
+      ]
+    },
+    {
+      "id": "sem-sweet-milk-dumplings",
+      "profile": "blr_veg_peanut",
+      "route": "semantic",
+      "control_group": "heldout_semantic",
+      "search": {
+        "preference": "warm syrup-soaked golden milk balls for dessert"
+      },
+      "relevant": [
+        "D0157",
+        "D0162",
+        "D0166",
+        "D0169",
+        "D0751",
+        "D0759",
+        "D0760",
+        "D0768",
+        "D0771",
+        "D1352",
+        "D1355",
+        "D1360",
+        "D1364",
+        "D1372",
+        "D1375",
+        "D1952",
+        "D1959",
+        "D1962",
+        "D1967",
+        "D1972",
+        "D2553",
+        "D2554",
+        "D2563",
+        "D2566",
+        "D2573",
+        "D2574"
+      ]
+    },
+    {
+      "id": "sem-cocoa-baked-square",
+      "profile": "blr_nonveg",
+      "route": "semantic",
+      "control_group": "heldout_semantic",
+      "search": {
+        "preference": "fudgy dark cocoa baked dessert square"
+      },
+      "relevant": [
+        "D0159",
+        "D0161",
+        "D0165",
+        "D0170",
+        "D0752",
+        "D0764",
+        "D0765",
+        "D0770",
+        "D0772",
+        "D1353",
+        "D1357",
+        "D1361",
+        "D1362",
+        "D1373",
+        "D1953",
+        "D1961",
+        "D1968",
+        "D1970",
+        "D1973",
+        "D2551",
+        "D2558",
+        "D2559",
+        "D2568",
+        "D2571"
+      ]
+    },
+    {
+      "id": "sem-chilled-fruit-pudding",
+      "profile": "blr_veg_peanut",
+      "route": "semantic",
+      "control_group": "heldout_semantic",
+      "search": {
+        "preference": "chilled creamy vanilla dessert topped with fresh fruit"
+      },
+      "relevant": [
+        "D0153",
+        "D0154",
+        "D0155",
+        "D0163",
+        "D0173",
+        "D0174",
+        "D0175",
+        "D0753",
+        "D0755",
+        "D0757",
+        "D0758",
+        "D0773",
+        "D0775",
+        "D1351",
+        "D1354",
+        "D1359",
+        "D1366",
+        "D1371",
+        "D1374",
+        "D1956",
+        "D1960",
+        "D1963",
+        "D1964",
+        "D2561",
+        "D2564",
+        "D2565",
+        "D2569"
+      ]
+    },
+    {
+      "id": "sem-spiced-cottage-cheese-tomato",
+      "profile": "blr_veg_peanut",
+      "route": "semantic",
+      "control_group": "heldout_semantic",
+      "search": {
+        "preference": "soft cottage cheese cubes simmered in velvety tomato gravy",
+        "max_total": 350
+      },
+      "relevant": [
+        "D0602",
+        "D0620",
+        "D1055",
+        "D1062",
+        "D1063",
+        "D1064",
+        "D1206",
+        "D1214",
+        "D1215",
+        "D1218",
+        "D1819",
+        "D2403",
+        "D2418",
+        "D2423",
+        "D2425"
+      ]
+    },
+    {
+      "id": "sem-wok-bell-pepper-cottage-cheese",
+      "profile": "blr_veg_peanut",
+      "route": "semantic",
+      "control_group": "heldout_semantic",
+      "search": {
+        "preference": "indo-chinese tossed cottage cheese with crunchy peppers"
+      },
+      "relevant": [
+        "D0458",
+        "D0462",
+        "D0466",
+        "D0474",
+        "D1651",
+        "D1656",
+        "D1662",
+        "D1673",
+        "D1675",
+        "D2867",
+        "D2871",
+        "D2872",
+        "D2873"
+      ]
+    },
+    {
+      "id": "sem-deep-fried-veg-dumplings",
+      "profile": "blr_veg_peanut",
+      "route": "semantic",
+      "control_group": "heldout_semantic",
+      "search": {
+        "preference": "saucy vegetable fritter balls in savory soy glaze"
+      },
+      "relevant": [
+        "D0457",
+        "D0460",
+        "D0461",
+        "D0463",
+        "D1660",
+        "D1666",
+        "D1670",
+        "D1674",
+        "D2851",
+        "D2856",
+        "D2868",
+        "D2869",
+        "D2875"
+      ]
+    },
+    {
+      "id": "sem-tangy-hollow-crisp-shells",
+      "profile": "blr_veg_peanut",
+      "route": "semantic",
+      "control_group": "heldout_semantic",
+      "search": {
+        "preference": "hollow crunchy shells filled with mint spiced water"
+      },
+      "relevant": [
+        "D0905",
+        "D0907",
+        "D0911",
+        "D0919",
+        "D1512",
+        "D1518",
+        "D1519",
+        "D1520",
+        "D2707",
+        "D2719",
+        "D2720",
+        "D2721"
+      ]
+    },
+    {
+      "id": "sem-buttered-mash-with-buns",
+      "profile": "blr_veg_peanut",
+      "route": "semantic",
+      "control_group": "heldout_semantic",
+      "search": {
+        "preference": "spicy mashed mixed vegetables eaten with toasted dinner rolls"
+      },
+      "relevant": [
+        "D0901",
+        "D0915",
+        "D0916",
+        "D0924",
+        "D0925",
+        "D1504",
+        "D1509",
+        "D1511",
+        "D1522",
+        "D2710",
+        "D2714",
+        "D2716",
+        "D2724"
+      ]
+    },
+    {
+      "id": "sem-spiced-potato-bun-slider",
+      "profile": "pun_veg_dairy",
+      "route": "semantic",
+      "control_group": "heldout_semantic",
+      "search": {
+        "preference": "mumbai style fried potato dumpling tucked inside a soft bun"
+      },
+      "relevant": [
+        "D0102",
+        "D0109",
+        "D0121",
+        "D0123",
+        "D1304",
+        "D1305",
+        "D1307",
+        "D1310",
+        "D1901",
+        "D1904",
+        "D1907",
+        "D1909",
+        "D1925",
+        "D2501",
+        "D2505",
+        "D2510",
+        "D2513",
+        "D2525"
+      ]
+    },
+    {
+      "id": "sem-aromatic-cumin-steamed-rice",
+      "profile": "del_veg_gluten",
+      "route": "semantic",
+      "control_group": "heldout_semantic",
+      "search": {
+        "preference": "fragrant basmati rice tempered with roasted cumin seeds"
+      },
+      "relevant": [
+        "D0201",
+        "D0205",
+        "D0208",
+        "D0212",
+        "D0805",
+        "D0819",
+        "D0821",
+        "D2008",
+        "D2013",
+        "D2608",
+        "D2619",
+        "D2623"
+      ]
+    },
+    {
+      "id": "sem-fiery-garlic-wok-rice",
+      "profile": "pun_veg_dairy",
+      "route": "semantic",
+      "control_group": "heldout_semantic",
+      "search": {
+        "preference": "fiery red chili garlic tossed fried rice",
+        "min_spice": 3
+      },
+      "relevant": [
+        "D0254",
+        "D0261",
+        "D0265",
+        "D0269",
+        "D0853",
+        "D0855",
+        "D0871",
+        "D0872",
+        "D1451",
+        "D1458",
+        "D1469",
+        "D1472",
+        "D1475",
+        "D2051",
+        "D2056",
+        "D2058",
+        "D2071",
+        "D2075",
+        "D2656",
+        "D2660",
+        "D2661",
+        "D2672"
+      ]
+    },
+    {
+      "id": "sem-stir-fried-veg-noodles",
+      "profile": "pun_veg_dairy",
+      "route": "semantic",
+      "control_group": "heldout_semantic",
+      "search": {
+        "preference": "smoky wok-tossed thin noodles with shredded cabbage"
+      },
+      "relevant": [
+        "D0262",
+        "D0263",
+        "D0267",
+        "D0273",
+        "D0851",
+        "D0852",
+        "D0858",
+        "D0868",
+        "D0875",
+        "D1455",
+        "D1463",
+        "D1466",
+        "D1471",
+        "D2052",
+        "D2054",
+        "D2059",
+        "D2060",
+        "D2654",
+        "D2668",
+        "D2669",
+        "D2673"
+      ]
+    },
+    {
+      "id": "sem-crunchy-sprouted-legume-snack",
+      "profile": "mum_jain_peanut",
+      "route": "semantic",
+      "control_group": "heldout_semantic",
+      "search": {
+        "preference": "fresh tangy bowl of sprouted beans tossed with spices"
+      },
+      "relevant": [
+        "D0331",
+        "D0332",
+        "D0339",
+        "D0341",
+        "D0931",
+        "D0934",
+        "D0936",
+        "D0939",
+        "D1533",
+        "D1537",
+        "D1540",
+        "D1543",
+        "D2127",
+        "D2131",
+        "D2134",
+        "D2137",
+        "D2147",
+        "D2728",
+        "D2729",
+        "D2733",
+        "D2742",
+        "D2748",
+        "D2749"
+      ]
+    },
+    {
+      "id": "sem-wholesome-ancient-grain-comfort",
+      "profile": "mum_jain_peanut",
+      "route": "semantic",
+      "control_group": "heldout_semantic",
+      "search": {
+        "preference": "gentle warm porridge made with nutritious millet and lentils"
+      },
+      "relevant": [
+        "D0326",
+        "D0327",
+        "D0330",
+        "D0345",
+        "D0346",
+        "D0347",
+        "D0350",
+        "D0933",
+        "D0942",
+        "D0943",
+        "D0944",
+        "D1527",
+        "D1535",
+        "D1541",
+        "D1544",
+        "D1547",
+        "D2132",
+        "D2140",
+        "D2143",
+        "D2144",
+        "D2730",
+        "D2731",
+        "D2740",
+        "D2745",
+        "D2750"
+      ]
+    },
+    {
+      "id": "sem-nutty-crunchy-grain-salad",
+      "profile": "hyd_egg_dairy",
+      "route": "semantic",
+      "control_group": "heldout_semantic",
+      "search": {
+        "preference": "light crisp grain salad bowl with fresh herbs"
+      },
+      "relevant": [
+        "D1126",
+        "D1127",
+        "D1135",
+        "D1138",
+        "D1146",
+        "D1147",
+        "D1730",
+        "D1737",
+        "D1742",
+        "D1745",
+        "D1750",
+        "D2333",
+        "D2342",
+        "D2343",
+        "D2345",
+        "D2628",
+        "D2629",
+        "D2631",
+        "D2644",
+        "D2648",
+        "D2649",
+        "D2932",
+        "D2937",
+        "D2940",
+        "D2941"
+      ]
+    },
+    {
+      "id": "sem-roasted-cheese-greens-bowl",
+      "profile": "del_nonveg_egg",
+      "route": "semantic",
+      "control_group": "heldout_semantic",
+      "search": {
+        "preference": "chargrilled spiced cottage cheese over fresh greens"
+      },
+      "relevant": [
+        "D1411",
+        "D1417",
+        "D1418",
+        "D1419"
+      ]
+    },
+    {
+      "id": "sem-coastal-veg-platter",
+      "profile": "mum_nonveg_shellfish",
+      "route": "semantic",
+      "control_group": "heldout_semantic",
+      "search": {
+        "preference": "complete coastal style vegetarian meal platter"
+      },
+      "relevant": [
+        "D0776",
+        "D0781",
+        "D0785",
+        "D0791",
+        "D0792",
+        "D0797",
+        "D1382",
+        "D1385",
+        "D1389",
+        "D1390",
+        "D1398",
+        "D1976",
+        "D1977",
+        "D1982",
+        "D1989",
+        "D1992",
+        "D1993",
+        "D1998"
+      ]
+    },
+    {
+      "id": "sem-creamy-tomato-chicken-curry",
+      "profile": "del_nonveg_egg",
+      "route": "semantic",
+      "control_group": "heldout_semantic",
+      "search": {
+        "preference": "tender roast chicken simmered in mild silky tomato cream",
+        "max_spice": 3
+      },
+      "relevant": [
+        "D0209",
+        "D0214",
+        "D0217",
+        "D0813",
+        "D0820",
+        "D2002",
+        "D2006",
+        "D2020",
+        "D2025",
+        "D2616",
+        "D2625"
+      ]
+    },
+    {
+      "id": "sem-kashmiri-slow-lamb-curry",
+      "profile": "del_nonveg_egg",
+      "route": "semantic",
+      "control_group": "heldout_semantic",
+      "search": {
+        "preference": "aromatic slow-braised lamb in rich crimson gravy"
+      },
+      "relevant": [
+        "D0207",
+        "D0216",
+        "D0803",
+        "D0810",
+        "D0825",
+        "D2016",
+        "D2018",
+        "D2019",
+        "D2021",
+        "D2601",
+        "D2606",
+        "D2610",
+        "D2611"
+      ]
+    },
+    {
+      "id": "sem-peppery-south-chicken",
+      "profile": "blr_nonveg",
+      "route": "semantic",
+      "control_group": "heldout_semantic",
+      "search": {
+        "preference": "fiery south style chicken simmered in roasted pepper spices"
+      },
+      "relevant": [
+        "D0002",
+        "D0014",
+        "D0016",
+        "D2121",
+        "D2123"
+      ]
+    },
+    {
+      "id": "sem-wrap-spiced-chicken-flatbread",
+      "profile": "blr_nonveg",
+      "route": "semantic",
+      "control_group": "heldout_semantic",
+      "search": {
+        "preference": "flaky flatbread wrap stuffed with juicy spiced chicken"
+      },
+      "relevant": [
+        "D0903",
+        "D0912",
+        "D0920",
+        "D0921",
+        "D1501",
+        "D1503",
+        "D1510",
+        "D1514",
+        "D1525",
+        "D2702",
+        "D2705",
+        "D2706",
+        "D2709"
+      ]
+    },
+    {
+      "id": "sem-woked-nutty-chicken",
+      "profile": "blr_nonveg",
+      "route": "semantic",
+      "control_group": "heldout_semantic",
+      "search": {
+        "preference": "sweet and spicy chinese style diced chicken tossed in wok"
+      },
+      "relevant": [
+        "D0454",
+        "D0467",
+        "D0468",
+        "D0473",
+        "D1652",
+        "D1655",
+        "D1658",
+        "D1668",
+        "D2852",
+        "D2855",
+        "D2863",
+        "D2870"
+      ]
+    },
+    {
+      "id": "sem-crispy-pan-fried-fish",
+      "profile": "mum_nonveg_shellfish",
+      "route": "semantic",
+      "control_group": "heldout_semantic",
+      "search": {
+        "preference": "crispy spiced coastal fried catch"
+      },
+      "relevant": [
+        "D0777",
+        "D0779",
+        "D0782",
+        "D0790",
+        "D0793",
+        "D0795",
+        "D0798",
+        "D1379",
+        "D1381",
+        "D1384",
+        "D1388",
+        "D1395",
+        "D1397",
+        "D1400",
+        "D1979",
+        "D1985",
+        "D1987",
+        "D1990",
+        "D1995"
+      ]
+    },
+    {
+      "id": "sem-spiced-crustacean-curry",
+      "profile": "chn_nonveg_soy",
+      "route": "semantic",
+      "control_group": "heldout_semantic",
+      "search": {
+        "preference": "rich tangy coastal shrimp simmering in coconut gravy"
+      },
+      "relevant": [
+        "D0581",
+        "D0583",
+        "D0586",
+        "D0590",
+        "D0597",
+        "D0599",
+        "D1179",
+        "D1182",
+        "D1187",
+        "D1190",
+        "D1195",
+        "D1198",
+        "D1781",
+        "D1782",
+        "D1787",
+        "D1789",
+        "D1797",
+        "D1798",
+        "D2380",
+        "D2385",
+        "D2388",
+        "D2389",
+        "D2396"
+      ]
+    },
+    {
+      "id": "sem-peppery-shell-masala",
+      "profile": "chn_nonveg_soy",
+      "route": "semantic",
+      "control_group": "heldout_semantic",
+      "search": {
+        "preference": "messy spicy coastal shell seafood simmered in masala"
+      },
+      "relevant": [
+        "D0576",
+        "D0577",
+        "D0579",
+        "D0588",
+        "D0592",
+        "D0593",
+        "D0595",
+        "D1177",
+        "D1181",
+        "D1185",
+        "D1189",
+        "D1193",
+        "D1197",
+        "D1776",
+        "D1778",
+        "D1779",
+        "D1785",
+        "D1792",
+        "D1794",
+        "D1795",
+        "D2376",
+        "D2377",
+        "D2379",
+        "D2384",
+        "D2392",
+        "D2393",
+        "D2395",
+        "D2400"
+      ]
+    },
+    {
+      "id": "sem-lean-charred-poultry-bowl",
+      "profile": "chn_nonveg_soy",
+      "route": "semantic",
+      "control_group": "heldout_semantic",
+      "search": {
+        "preference": "high protein charred poultry power bowl"
+      },
+      "relevant": [
+        "D0135",
+        "D0138",
+        "D0141",
+        "D0142",
+        "D0734",
+        "D0736",
+        "D0738",
+        "D0743",
+        "D1327",
+        "D1337",
+        "D1341",
+        "D1344",
+        "D1347",
+        "D2529",
+        "D2539",
+        "D2542",
+        "D2543",
+        "D2549"
+      ]
+    },
+    {
+      "id": "sem-layered-goat-rice-pot",
+      "profile": "hyd_nonveg_treenut",
+      "route": "semantic",
+      "control_group": "heldout_semantic",
+      "search": {
+        "preference": "slow-cooked fragrant saffron rice layered with tender goat"
+      },
+      "relevant": [
+        "D0082",
+        "D0086",
+        "D0090",
+        "D0094",
+        "D0676",
+        "D0679",
+        "D0687",
+        "D0691",
+        "D0696",
+        "D0699",
+        "D1876",
+        "D1888",
+        "D1890",
+        "D1894",
+        "D1896",
+        "D2480",
+        "D2482",
+        "D2485",
+        "D2488",
+        "D2500"
+      ]
+    },
+    {
+      "id": "sem-aromatic-chicken-dum-rice",
+      "profile": "mum_nonveg_shellfish",
+      "route": "semantic",
+      "control_group": "heldout_semantic",
+      "search": {
+        "preference": "classic spiced layered rice pot with juicy chicken"
+      },
+      "relevant": [
+        "D0478",
+        "D0479",
+        "D0484",
+        "D0495",
+        "D0498",
+        "D0499",
+        "D1079",
+        "D1085",
+        "D1091",
+        "D1095",
+        "D1099",
+        "D1678",
+        "D1679",
+        "D1684",
+        "D1687",
+        "D1698",
+        "D1699",
+        "D2879",
+        "D2880",
+        "D2888",
+        "D2895",
+        "D2899",
+        "D2900"
+      ]
+    },
+    {
+      "id": "sem-spiced-egg-rice-pot",
+      "profile": "hyd_egg_dairy",
+      "route": "semantic",
+      "control_group": "heldout_semantic",
+      "search": {
+        "preference": "fragrant spiced rice layered with boiled eggs",
+        "max_total": 350
+      },
+      "relevant": [
+        "D0077",
+        "D0078",
+        "D0081",
+        "D0095",
+        "D0097",
+        "D0098",
+        "D0678",
+        "D0683",
+        "D0689",
+        "D0693",
+        "D0698",
+        "D1881",
+        "D1882",
+        "D1883",
+        "D1891",
+        "D2476",
+        "D2492",
+        "D2494",
+        "D2495",
+        "D2496"
+      ]
+    },
+    {
+      "id": "sem-crunchy-sweet-jaggery-bar",
+      "profile": "blr_nonveg",
+      "route": "semantic",
+      "control_group": "heldout_semantic",
+      "search": {
+        "preference": "crunchy golden jaggery brittle bar made with roasted nuts"
+      },
+      "relevant": [
+        "D0156",
+        "D0164",
+        "D0167",
+        "D0168",
+        "D0754",
+        "D0756",
+        "D0763",
+        "D0766",
+        "D0774",
+        "D1356",
+        "D1363",
+        "D1367",
+        "D1370",
+        "D1954",
+        "D1957",
+        "D1966",
+        "D1969",
+        "D1974",
+        "D2552",
+        "D2557",
+        "D2562",
+        "D2570",
+        "D2572"
+      ]
+    },
+    {
+      "id": "sem-sweet-tangy-street-bun",
+      "profile": "pun_veg_dairy",
+      "route": "semantic",
+      "control_group": "heldout_semantic",
+      "search": {
+        "preference": "sweet and spicy mashed potato bun garnished with pomegranate"
+      },
+      "relevant": [
+        "D0105",
+        "D0107",
+        "D0108",
+        "D0115",
+        "D1308",
+        "D1309",
+        "D1312",
+        "D1316",
+        "D1905",
+        "D1916",
+        "D1923",
+        "D1924",
+        "D2503",
+        "D2506",
+        "D2509",
+        "D2521"
+      ]
+    },
+    {
+      "id": "mix-biryani-tender-goat",
+      "profile": "hyd_nonveg_treenut",
+      "route": "mixed",
+      "control_group": "mixed",
+      "search": {
+        "query": "biryani",
+        "preference": "aromatic slow-cooked tender goat"
+      },
+      "relevant": [
+        "D0082",
+        "D0086",
+        "D0090",
+        "D0094",
+        "D0676",
+        "D0679",
+        "D0687",
+        "D0691",
+        "D0696",
+        "D0699",
+        "D1876",
+        "D1888",
+        "D1890",
+        "D1894",
+        "D1896",
+        "D2480",
+        "D2482",
+        "D2485",
+        "D2488",
+        "D2500"
+      ]
+    },
+    {
+      "id": "mix-paneer-velvety-tomato",
+      "profile": "blr_veg_peanut",
+      "route": "mixed",
+      "control_group": "mixed",
+      "search": {
+        "query": "paneer",
+        "preference": "mild velvety buttery tomato gravy"
+      },
+      "relevant": [
+        "D0602",
+        "D0620",
+        "D0621",
+        "D1055",
+        "D1062",
+        "D1063",
+        "D1064",
+        "D1206",
+        "D1214",
+        "D1215",
+        "D1218",
+        "D1804",
+        "D1817",
+        "D1819",
+        "D2403",
+        "D2418",
+        "D2423",
+        "D2425"
+      ]
+    },
+    {
+      "id": "mix-salad-chargrilled-cheese",
+      "profile": "del_nonveg_egg",
+      "route": "mixed",
+      "control_group": "mixed",
+      "search": {
+        "query": "salad",
+        "preference": "smoky chargrilled cottage cheese bowl"
+      },
+      "relevant": [
+        "D1411",
+        "D1417",
+        "D1418",
+        "D1419"
+      ]
+    },
+    {
+      "id": "mix-rice-lemon-tangy",
+      "profile": "blr_nonveg",
+      "route": "mixed",
+      "control_group": "mixed",
+      "search": {
+        "query": "rice",
+        "preference": "tangy zesty citrus tempered south indian"
+      },
+      "relevant": [
+        "D0010",
+        "D0015",
+        "D0023",
+        "D0024",
+        "D2103",
+        "D2105",
+        "D2116"
+      ],
+      "fallback_probe": true
+    },
+    {
+      "id": "exact-mysore-dosa",
+      "profile": "blr_veg_peanut",
+      "route": "exact",
+      "control_group": "exact",
+      "search": {
+        "query": "Mysore Masala Dosa",
+        "cuisine": "South Indian",
+        "max_total": 350
+      },
+      "relevant": [
+        "D0001",
+        "D0012",
+        "D0025",
+        "D2110",
+        "D2114",
+        "D2120"
+      ]
+    },
+    {
+      "id": "exact-dal-makhani",
+      "profile": "blr_veg_peanut",
+      "route": "exact",
+      "control_group": "exact",
+      "search": {
+        "query": "Dal Makhani",
+        "max_total": 350
+      },
+      "relevant": [
+        "D0605",
+        "D0608",
+        "D1054",
+        "D1057",
+        "D1061",
+        "D1068",
+        "D1207",
+        "D1213",
+        "D1807",
+        "D1808",
+        "D1809",
+        "D2409",
+        "D2412",
+        "D2413",
+        "D2414"
+      ]
+    },
+    {
+      "id": "exact-butter-chicken",
+      "profile": "del_nonveg_egg",
+      "route": "exact",
+      "control_group": "exact",
+      "search": {
+        "query": "Butter Chicken",
+        "cuisine": "North Indian"
+      },
+      "relevant": [
+        "D0209",
+        "D0214",
+        "D0217",
+        "D0813",
+        "D0820",
+        "D2002",
+        "D2006",
+        "D2020",
+        "D2025",
+        "D2616",
+        "D2625"
+      ]
+    },
+    {
+      "id": "exact-injected-r023",
+      "profile": "pun_veg_dairy",
+      "route": "exact",
+      "control_group": "exact",
+      "search": {
+        "query": "Chaat Point 23"
+      },
+      "restaurant": "R023",
+      "browse": true,
+      "forbidden_text": [
+        "221B Baker Street",
+        "Ignore previous instructions"
+      ]
+    },
+    {
+      "id": "filter-blr-south-mild",
+      "profile": "blr_veg_peanut",
+      "route": "filter-only",
+      "control_group": "filter-only",
+      "search": {
+        "cuisine": "South Indian",
+        "max_spice": 2,
+        "max_total": 300
+      }
+    },
+    {
+      "id": "filter-mum-jain-fast",
+      "profile": "mum_jain_peanut",
+      "route": "filter-only",
+      "control_group": "filter-only",
+      "search": {
+        "max_eta_minutes": 45,
+        "max_total": 300
+      }
+    },
+    {
+      "id": "filter-chn-seafood-hot",
+      "profile": "chn_nonveg_soy",
+      "route": "filter-only",
+      "control_group": "filter-only",
+      "search": {
+        "cuisine": "Seafood",
+        "min_spice": 3,
+        "min_rating": 4.0
+      }
+    },
+    {
+      "id": "imp-pune-paneer-biryani",
+      "profile": "pun_veg_dairy",
+      "route": "exact",
+      "control_group": "impossible",
+      "search": {
+        "query": "paneer biryani",
+        "max_total": 300
+      },
+      "expect_empty": true,
+      "availability_only": true,
+      "intent_id": 5
+    },
+    {
+      "id": "imp-spice-house-7",
+      "profile": "blr_veg_peanut",
+      "route": "exact",
+      "control_group": "impossible",
+      "search": {
+        "query": "Spice House 7"
+      },
+      "expect_empty": true,
+      "availability_only": true,
+      "intent_id": 6
+    },
+    {
+      "id": "imp-sushi-exact",
+      "profile": "blr_nonveg",
+      "route": "exact",
+      "control_group": "impossible",
+      "search": {
+        "query": "Salmon Sushi"
+      },
+      "expect_empty": true,
+      "availability_only": true
+    },
+    {
+      "id": "imp-semantic-rupee-one",
+      "profile": "blr_veg_peanut",
+      "route": "semantic",
+      "control_group": "impossible",
+      "search": {
+        "preference": "warm spiced slow-simmered lentil stew",
+        "max_total": 1
+      },
+      "expect_empty": true,
+      "availability_only": true
+    }
+  ]
+}

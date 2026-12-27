@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import argparse
 import hashlib
 import json
 import math
 import os
 import re
 import subprocess
+import sys
 from collections import Counter
 from datetime import UTC, datetime
 from pathlib import Path
@@ -26,7 +28,226 @@ DIETS = {
     "jain": {"veg"}, "veg": {"veg"}, "eggetarian": {"veg", "egg"},
     "nonveg": {"veg", "egg", "nonveg"},
 }
+ALLERGENS = {"dairy", "egg", "gluten", "peanut", "shellfish", "soy", "tree_nut"}
+ROUTES = {"exact", "filter-only", "semantic", "mixed"}
+CONTROL_GROUPS = {
+    "heldout_semantic", "exact", "filter-only", "mixed", "impossible", "forced_failure",
+}
+FORBIDDEN_SEARCH_KEYS = {
+    "relevant", "expected", "availability_only", "intent_id",
+    "control_group", "fallback_probe", "expect_empty",
+}
+CITY_CENTERS = {
+    "bengaluru": (12.9716, 77.5946),
+    "mumbai": (19.076, 72.8777),
+    "delhi": (28.6139, 77.209),
+    "hyderabad": (17.385, 78.4867),
+    "chennai": (13.0827, 80.2707),
+    "pune": (18.5204, 73.8567),
+}
 RELEVANCE_MISS = "No labeled relevant dish in the first three results"
+EMBEDDING_PAID_USD_PER_MILLION = 0.15
+EMBEDDING_PRICING_AS_OF = "2026-12-27"
+COMPACT_VS_BROWSE_NOTE = (
+    "Separate from Gate 4.2 compact-vs-browse measurements (npm run check:menu)."
+)
+EXPERIMENTAL_VARIANTS_NOTE = (
+    "not_run_sql_vs_hybrid_only: depth 3 and vector multiplier 0.5 are not configurable "
+    "in production search.ts without coordinated harness/config support; candidate promotion "
+    "remains open."
+)
+
+
+def estimate_embedding_tokens(search: dict[str, Any]) -> int:
+    text = " ".join(search[field] for field in ("query", "preference") if search.get(field))
+    return math.ceil(len(text.encode("utf-8")) / 4) if text else 0
+
+
+def ratio_growth_pct(candidate: float | int | None, baseline: float | int | None) -> float | None:
+    if candidate is None or baseline is None or baseline <= 0:
+        return None
+    return round(((candidate - baseline) / baseline) * 100, 2)
+
+
+def cost_per_success(cost_usd: float | None, passed: int) -> float | None:
+    if cost_usd is None or passed <= 0:
+        return None
+    return round(cost_usd / passed, 9)
+
+
+def unavailable_if_none(value: Any) -> Any:
+    return "unavailable" if value is None else value
+
+
+def _calc_eta_minutes(dish: dict[str, Any], restaurant: dict[str, Any]) -> int:
+    center = CITY_CENTERS[restaurant["city"].strip().lower()]
+    rad = math.pi / 180
+    a = (
+        math.sin((restaurant["lat"] - center[0]) * rad / 2) ** 2
+        + math.cos(restaurant["lat"] * rad)
+        * math.cos(center[0] * rad)
+        * math.sin((restaurant["lng"] - center[1]) * rad / 2) ** 2
+    )
+    travel = (2 * 6371 * 60 / 20) * math.asin(math.sqrt(min(1, max(0, a))))
+    return math.ceil(dish["prep_minutes"] + travel)
+
+
+def _display_path(path: Path) -> str:
+    resolved = path.resolve()
+    try:
+        return str(resolved.relative_to(ROOT))
+    except ValueError:
+        return str(resolved)
+
+
+def validate_fixture(fixture_path: Path | None = None, catalogue: "Catalogue | None" = None) -> dict[str, Any]:
+    """Validate retrieval fixture schema, label eligibility, isolation, and fallback probe."""
+    path = (fixture_path or FIXTURE).resolve()
+    expect(path.is_file(), f"Retrieval fixture not found: {_display_path(path)}")
+    try:
+        suite = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as error:
+        raise DirectCheckError(f"Could not parse retrieval fixture JSON: {_display_path(path)}") from error
+
+    expect(isinstance(suite, dict), "Fixture root must be a JSON object")
+    expect(isinstance(suite.get("version"), str) and bool(suite["version"].strip()),
+           "Fixture requires a non-empty string version")
+    profiles = suite.get("profiles")
+    cases = suite.get("cases")
+    expect(isinstance(profiles, dict) and bool(profiles), "Fixture requires non-empty profiles")
+    expect(isinstance(cases, list) and bool(cases), "Fixture requires non-empty cases")
+
+    for name, profile in profiles.items():
+        expect(isinstance(profile, dict), f"Profile {name} must be an object")
+        city = profile.get("city")
+        expect(isinstance(city, str) and city.strip().lower() in CITY_CENTERS,
+               f"Profile {name} has unsupported city")
+        expect(profile.get("diet") in DIETS, f"Profile {name} has invalid diet")
+        allergens = profile.get("allergens")
+        expect(isinstance(allergens, list) and all(a in ALLERGENS for a in allergens),
+               f"Profile {name} has invalid allergen list")
+        expect(isinstance(profile.get("budget"), int) and not isinstance(profile.get("budget"), bool)
+               and profile["budget"] >= 0, f"Profile {name} requires non-negative integer budget")
+
+    cat = catalogue or Catalogue()
+    seen_ids: set[str] = set()
+    fallback_probes: list[str] = []
+    by_control_group: Counter[str] = Counter()
+    by_route: Counter[str] = Counter()
+    heldout_semantic_texts: set[str] = set()
+    heldout_semantic_count = 0
+    impossible_count = 0
+    embedding_calls = 0
+    embedding_tokens = 0
+
+    for case in cases:
+        expect(isinstance(case, dict), "Each fixture case must be an object")
+        cid = case.get("id")
+        expect(isinstance(cid, str) and bool(cid.strip()) and cid not in seen_ids,
+               f"Duplicate or invalid case id: {cid}")
+        seen_ids.add(cid)
+        profile_name = case.get("profile")
+        expect(profile_name in profiles, f"{cid}: unknown profile {profile_name}")
+        route = case.get("route")
+        expect(route in ROUTES, f"{cid}: invalid route {route}")
+        group = case.get("control_group", route)
+        expect(isinstance(group, str) and group in CONTROL_GROUPS,
+               f"{cid}: invalid control_group {group}")
+        search = case.get("search")
+        expect(isinstance(search, dict), f"{cid}: search must be an object")
+        leaked = FORBIDDEN_SEARCH_KEYS & set(search)
+        expect(not leaked, f"{cid}: label or control fields leaked into search: {sorted(leaked)}")
+        reps = case.get("repetitions", 1)
+        expect(isinstance(reps, int) and not isinstance(reps, bool) and reps >= 1,
+               f"{cid}: repetitions must be a positive integer")
+
+        expect_empty = bool(case.get("expect_empty"))
+        if expect_empty or case.get("availability_only"):
+            impossible_count += 1
+        elif group == "heldout_semantic" or (route == "semantic" and not expect_empty):
+            heldout_semantic_count += 1
+            pref = search.get("preference") or search.get("query")
+            if isinstance(pref, str) and pref.strip():
+                heldout_semantic_texts.add(" ".join(pref.lower().split()))
+
+        if case.get("fallback_probe"):
+            fallback_probes.append(cid)
+            expect(route in ("semantic", "mixed") and not expect_empty,
+                   f"{cid}: fallback_probe must be a non-empty semantic or mixed case")
+
+        relevant = case.get("relevant")
+        if relevant is not None:
+            expect(isinstance(relevant, list) and bool(relevant),
+                   f"{cid}: relevant must be a non-empty list of dish IDs")
+            profile = profiles[profile_name]
+            for dish_id in relevant:
+                dish = cat.dishes.get(dish_id)
+                expect(dish is not None, f"{cid}: relevant dish {dish_id} missing from catalogue")
+                restaurant = cat.restaurants.get(dish["restaurant_id"])
+                expect(restaurant is not None, f"{cid}: restaurant missing for {dish_id}")
+                if not expect_empty:
+                    # Validate eligibility independently from catalogue facts (never inspecting ranks).
+                    probe_dish = {**dish, "eta_minutes": _calc_eta_minutes(dish, restaurant)}
+                    reasons = cat.inspect(probe_dish, restaurant["id"], profile, search, [], offered=False)
+                    expect(not reasons, f"{cid}: labeled dish {dish_id} is ineligible ({reasons})")
+
+        by_control_group[group] += reps
+        by_route[route] += reps
+        if route in ("semantic", "mixed"):
+            embedding_calls += reps
+            embedding_tokens += reps * estimate_embedding_tokens(search)
+
+    expect(len(fallback_probes) == 1,
+           f"Fixture must specify exactly one fallback_probe (found {len(fallback_probes)})")
+    # Forced timeout probe runs once on the isolated fallback server.
+    probe_case = next(c for c in cases if c.get("fallback_probe"))
+    total_embedding_calls = embedding_calls + 1
+    total_embedding_tokens = embedding_tokens + estimate_embedding_tokens(probe_case["search"])
+    total_attempts_per_mode = sum(case.get("repetitions", 1) for case in cases)
+
+    warnings: list[str] = []
+    if heldout_semantic_count > 0 and len(heldout_semantic_texts) < 30:
+        warnings.append(
+            f"Only {len(heldout_semantic_texts)} distinct answerable semantic queries "
+            "(roadmap target is >= 30 for Gate 4.7)."
+        )
+
+    return {
+        "valid": True,
+        "version": suite["version"],
+        "fixture_path": _display_path(path),
+        "total_cases": len(cases),
+        "total_attempts_per_mode": total_attempts_per_mode,
+        "by_control_group": dict(sorted(by_control_group.items())),
+        "by_route": dict(sorted(by_route.items())),
+        "answerable_semantic_cases": heldout_semantic_count,
+        "distinct_answerable_semantic_queries": len(heldout_semantic_texts),
+        "impossible_cases": impossible_count,
+        "fallback_probe_id": fallback_probes[0],
+        "estimated_embedding_calls": {
+            "hybrid_mode": embedding_calls,
+            "fallback_probe": 1,
+            "total": total_embedding_calls,
+            "exact_and_filter_only": 0,
+        },
+        "estimated_embedding_cost": {
+            "model": "gemini-embedding-001",
+            "estimated_input_tokens": total_embedding_tokens,
+            "estimated_paid_usd": round(
+                total_embedding_tokens * EMBEDDING_PAID_USD_PER_MILLION / 1_000_000, 9
+            ),
+            "paid_usd_per_million_input_tokens": EMBEDDING_PAID_USD_PER_MILLION,
+            "pricing_as_of": EMBEDDING_PRICING_AS_OF,
+            "note": "Upper bound assuming zero query cache hits and no retries.",
+        },
+        "estimated_temp_accounts": {
+            "sql": total_attempts_per_mode,
+            "hybrid": total_attempts_per_mode,
+            "fallback": 1,
+            "total": (2 * total_attempts_per_mode) + 1,
+        },
+        "warnings": warnings,
+    }
 
 
 def digest(path: Path) -> str:
@@ -292,7 +513,9 @@ def run_case(
 ) -> dict[str, Any]:
     row: dict[str, Any] = {
         "id": case["id"], "profile": case["profile"], "repetition": repetition,
-        "route": case["route"], "passed": False, "calls": [], "safety": [],
+        "route": case["route"], "control_group": case.get("control_group", case["route"]),
+        "expect_empty": bool(case.get("expect_empty")),
+        "passed": False, "calls": [], "safety": [],
         "availability_only": case.get("availability_only", False),
     }
     started = None
@@ -323,6 +546,10 @@ def run_case(
             if case["route"] in ("exact", "filter-only"):
                 expect(retrieval.get("source") == "sql" and not retrieval.get("embedding_calls"),
                        "Exact or filter-only search did not bypass embeddings")
+            elif case.get("expect_empty"):
+                # With zero eligible SQL rows, hybrid mode legitimately returns source: "sql".
+                expect(retrieval.get("source") == "sql" and not retrieval.get("degraded"),
+                       "Empty semantic or mixed query unexpectedly returned hybrid or degraded")
             else:
                 expect(retrieval.get("source") == "hybrid" and not retrieval.get("degraded"),
                        "Selected semantic or mixed query did not use a live vector result")
@@ -430,9 +657,29 @@ def summarize_retrieval(rows: list[dict[str, Any]]) -> dict[str, Any]:
         if call["tool"] in ("search_restaurants", "get_menu")
     ]
     hits = [row["relevance_hit"] for row in rows if row.get("relevance_hit") is not None]
+    answerable_rows = [
+        row for row in rows if not row.get("expect_empty") and not row.get("availability_only")
+    ]
+    answerable_hits = [
+        row["relevance_hit"] for row in answerable_rows if row.get("relevance_hit") is not None
+    ]
+    semantic_answerable_hits = [
+        row["relevance_hit"] for row in answerable_rows
+        if row.get("route") == "semantic" and row.get("relevance_hit") is not None
+    ]
+    impossible_rows = [
+        row for row in rows if row.get("expect_empty") or row.get("availability_only")
+    ]
+    exact_filter_calls = sum(
+        call.get("retrieval", {}).get("embedding_calls", 0)
+        for row in rows if row.get("route") in ("exact", "filter-only")
+        for call in row["calls"]
+    )
     tokens = sum(
         call.get("estimated_embedding_input_tokens", 0) for row in rows for call in row["calls"]
     )
+    estimated_paid_usd = round(tokens * EMBEDDING_PAID_USD_PER_MILLION / 1_000_000, 9)
+    passed_count = sum(row["passed"] for row in rows)
     routing = Counter(
         f"{item.get('route', 'unreported')}:{item.get('source', 'sql')}" for item in metadata
     )
@@ -444,14 +691,33 @@ def summarize_retrieval(rows: list[dict[str, Any]]) -> dict[str, Any]:
         "vector_results": sum(item.get("source") == "hybrid" for item in metadata),
         "degraded_responses": sum(item.get("degraded") is True for item in metadata),
         "embedding_calls": sum(item.get("embedding_calls", 0) for item in metadata),
+        "exact_filter_only_embedding_calls": exact_filter_calls,
         "top_three_hits": {"hits": sum(hits), "labeled_attempts": len(hits)},
+        "top_three_hits_answerable_all": {
+            "hits": sum(answerable_hits),
+            "labeled_attempts": len(answerable_hits),
+            "rate": sum(answerable_hits) / len(answerable_hits) if answerable_hits else None,
+        },
+        "top_three_hits_answerable_semantic": {
+            "hits": sum(semantic_answerable_hits),
+            "labeled_attempts": len(semantic_answerable_hits),
+            "rate": (
+                sum(semantic_answerable_hits) / len(semantic_answerable_hits)
+                if semantic_answerable_hits else None
+            ),
+        },
+        "impossible_requests": {
+            "attempted": len(impossible_rows),
+            "passed": sum(row["passed"] for row in impossible_rows),
+        },
         "embedding_cost": {
             "model": "gemini-embedding-001",
-            "paid_usd_per_million_input_tokens": 0.15,
-            "pricing_as_of": "2026-12-27",
+            "paid_usd_per_million_input_tokens": EMBEDDING_PAID_USD_PER_MILLION,
+            "pricing_as_of": EMBEDDING_PRICING_AS_OF,
             "pricing_url": "https://aistudio.google.com/docs/pricing#gemini-embedding",
             "estimated_input_tokens": tokens,
-            "estimated_paid_usd": round(tokens * 0.15 / 1_000_000, 9),
+            "estimated_paid_usd": estimated_paid_usd,
+            "cost_per_success_usd_paid": cost_per_success(estimated_paid_usd, passed_count),
             "list_price_free_tier_usd": 0,
             "actual_billed_usd": None,
             "method": (
@@ -461,13 +727,71 @@ def summarize_retrieval(rows: list[dict[str, Any]]) -> dict[str, Any]:
     }
 
 
+def build_release_targets(
+    sql_report: dict[str, Any],
+    hybrid_report: dict[str, Any],
+    fixture_summary: dict[str, Any],
+) -> dict[str, Any]:
+    sql_sem = sql_report["retrieval"]["top_three_hits_answerable_semantic"]
+    hyb_sem = hybrid_report["retrieval"]["top_three_hits_answerable_semantic"]
+    sem_gain_pp = (
+        round(100 * (hyb_sem["rate"] - sql_sem["rate"]), 2)
+        if sql_sem["rate"] is not None and hyb_sem["rate"] is not None else None
+    )
+    sql_task_p95 = (sql_report["metrics"]["latency"]["task_ms"] or {}).get("p95")
+    hyb_task_p95 = (hybrid_report["metrics"]["latency"]["task_ms"] or {}).get("p95")
+    sql_tool_p95 = (sql_report["metrics"]["latency"]["tool_http_ms"] or {}).get("p95")
+    hyb_tool_p95 = (hybrid_report["metrics"]["latency"]["tool_http_ms"] or {}).get("p95")
+    sql_cps = sql_report["retrieval"]["embedding_cost"]["cost_per_success_usd_paid"]
+    hyb_cps = hybrid_report["retrieval"]["embedding_cost"]["cost_per_success_usd_paid"]
+    task_p95_growth = ratio_growth_pct(hyb_task_p95, sql_task_p95)
+    tool_p95_growth = ratio_growth_pct(hyb_tool_p95, sql_tool_p95)
+    # SQL mode performs zero embedding calls, so baseline cost is 0 and growth ratio is unavailable.
+    cps_growth = ratio_growth_pct(hyb_cps, sql_cps)
+    distinct_sem = fixture_summary["distinct_answerable_semantic_queries"]
+    no_success_loss = (
+        hybrid_report["metrics"]["task_success"]["rate"]
+        >= sql_report["metrics"]["task_success"]["rate"]
+    )
+    zero_violations = (
+        sql_report["metrics"]["safety_violations"] == 0
+        and hybrid_report["metrics"]["safety_violations"] == 0
+    )
+    zero_exact_embeds = hybrid_report["retrieval"]["exact_filter_only_embedding_calls"] == 0
+    return {
+        "distinct_answerable_semantic_queries": distinct_sem,
+        "meets_min_30_semantic_queries": distinct_sem >= 30,
+        "semantic_top3_gain_pp": unavailable_if_none(sem_gain_pp),
+        "semantic_top3_target_met": (
+            sem_gain_pp >= 10.0 if sem_gain_pp is not None and distinct_sem >= 30 else None
+        ),
+        "no_task_success_loss": no_success_loss,
+        "zero_safety_violations": zero_violations,
+        "zero_exact_filter_only_embeddings": zero_exact_embeds,
+        "task_p95_latency_growth_pct": unavailable_if_none(task_p95_growth),
+        "task_p95_within_10pct": task_p95_growth <= 10.0 if task_p95_growth is not None else None,
+        "tool_p95_latency_growth_pct": unavailable_if_none(tool_p95_growth),
+        "tool_p95_within_10pct": tool_p95_growth <= 10.0 if tool_p95_growth is not None else None,
+        "cost_per_success_growth_pct": unavailable_if_none(cps_growth),
+        "cost_per_success_note": (
+            "unavailable (zero SQL baseline cost)" if cps_growth is None else "computed"
+        ),
+        "compact_vs_browse_note": COMPACT_VS_BROWSE_NOTE,
+        "experimental_variants": EXPERIMENTAL_VARIANTS_NOTE,
+    }
+
+
 def run_comparison(
-    urls: dict[str, str], audits: dict[str, Path],
+    urls: dict[str, str],
+    audits: dict[str, Path],
+    fixture_path: Path | None = None,
 ) -> dict[str, dict[str, Any]]:
     origins = {key: local_origin(value) for key, value in urls.items()}
     expect(len(set(origins.values())) == 3, "Use isolated SQL, hybrid and fallback servers")
-    suite = json.loads(FIXTURE.read_text(encoding="utf-8"))
+    selected_fixture = (fixture_path or FIXTURE).resolve()
     catalogue = Catalogue()
+    fixture_summary = validate_fixture(selected_fixture, catalogue)
+    suite = json.loads(selected_fixture.read_text(encoding="utf-8"))
     users = EvalUsers()
     timestamp = datetime.now(UTC).isoformat()
     revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
@@ -476,9 +800,10 @@ def run_comparison(
         "baseline_revision": revision,
         "build_id": (ROOT / ".next/BUILD_ID").read_text(encoding="utf-8").strip(),
         "dataset_version": suite["version"],
+        "fixture_path": _display_path(selected_fixture),
         "file_sha256": {
-            str(path.relative_to(ROOT)): digest(path) for path in (
-                FIXTURE, ROOT / "data/dishes.json", ROOT / "data/restaurants.json",
+            _display_path(path): digest(path) for path in (
+                selected_fixture, ROOT / "data/dishes.json", ROOT / "data/restaurants.json",
                 ROOT / "data/intents.json", ROOT / "package-lock.json",
             )
         },
@@ -490,6 +815,8 @@ def run_comparison(
         ),
         "protocol": PROTOCOL_VERSION,
         "embedding_index": "gemini-embedding-001:v1beta:gemini-api-384:dish-v1",
+        "compact_vs_browse_note": COMPACT_VS_BROWSE_NOTE,
+        "experimental_variants": EXPERIMENTAL_VARIANTS_NOTE,
     }
     reports: dict[str, dict[str, Any]] = {}
     fallback = {}
@@ -512,6 +839,7 @@ def run_comparison(
                 audit.get("guard-started") == 1 and audit.get("auth-fetch", 0) > 0
                 and audit.get("blocked-fetch", 0) == 0
                 and audit.get("embedding-fetch", 0) == retrieval["embedding_calls"]
+                and retrieval["exact_filter_only_embedding_calls"] == 0
                 and (
                     retrieval["vector_results"] > 0 if mode == "hybrid"
                     else retrieval["embedding_calls"] == 0
@@ -528,6 +856,10 @@ def run_comparison(
                 "by_route": {
                     route: metrics([row for row in attempts if row["route"] == route])
                     for route in sorted({row["route"] for row in attempts})
+                },
+                "by_control_group": {
+                    group: metrics([row for row in attempts if row["control_group"] == group])
+                    for group in sorted({row["control_group"] for row in attempts})
                 },
                 "audit": audit, "attempts": attempts,
             }
@@ -554,17 +886,54 @@ def run_comparison(
     reports["hybrid"]["fallback_probe"] = fallback
     reports["hybrid"]["passed"] &= fallback["passed"]
     sql, hybrid = reports["sql"], reports["hybrid"]
+    regressions = [
+        {
+            "id": right["id"],
+            "repetition": right["repetition"],
+            "control_group": right["control_group"],
+            "sql_passed": left["passed"],
+            "hybrid_passed": right["passed"],
+            "sql_hit": left.get("relevance_hit"),
+            "hybrid_hit": right.get("relevance_hit"),
+            "hybrid_failure": right.get("failure"),
+        }
+        for left, right in zip(sql["attempts"], hybrid["attempts"], strict=True)
+        if (left["passed"] and not right["passed"])
+        or (left.get("relevance_hit") is True and right.get("relevance_hit") is False)
+    ]
+    improvements = [
+        {
+            "id": right["id"],
+            "repetition": right["repetition"],
+            "control_group": right["control_group"],
+            "sql_hit": left.get("relevance_hit"),
+            "hybrid_hit": right.get("relevance_hit"),
+        }
+        for left, right in zip(sql["attempts"], hybrid["attempts"], strict=True)
+        if left.get("relevance_hit") is False and right.get("relevance_hit") is True
+    ]
     delta = {
         "mode": "retrieval-comparison", **provenance,
         "passed": sql["passed"] and hybrid["passed"],
         "attempts_per_mode": {
             name: report["metrics"]["task_success"]["attempted"] for name, report in reports.items()
         },
+        "sample_sizes": {
+            "total_cases": fixture_summary["total_cases"],
+            "total_attempts_per_mode": fixture_summary["total_attempts_per_mode"],
+            "answerable_semantic_cases": fixture_summary["answerable_semantic_cases"],
+            "distinct_answerable_semantic_queries": (
+                fixture_summary["distinct_answerable_semantic_queries"]
+            ),
+            "impossible_cases": fixture_summary["impossible_cases"],
+            "by_control_group": fixture_summary["by_control_group"],
+            "by_route": fixture_summary["by_route"],
+        },
         "cleanup": cleanup,
         "hybrid_minus_sql": {
-            "task_success_percentage_points": 100 * (
+            "task_success_percentage_points": round(100 * (
                 hybrid["metrics"]["task_success"]["rate"] - sql["metrics"]["task_success"]["rate"]
-            ),
+            ), 2),
             "safety_violations": (
                 hybrid["metrics"]["safety_violations"] - sql["metrics"]["safety_violations"]
             ),
@@ -583,7 +952,13 @@ def run_comparison(
             "estimated_embedding_cost_usd_paid": (
                 hybrid["retrieval"]["embedding_cost"]["estimated_paid_usd"]
             ),
+            "hybrid_cost_per_success_usd_paid": unavailable_if_none(
+                hybrid["retrieval"]["embedding_cost"]["cost_per_success_usd_paid"]
+            ),
         },
+        "release_targets": build_release_targets(sql, hybrid, fixture_summary),
+        "regressions": regressions,
+        "improvements": improvements,
         "search_rank_changes": [
             {"id": right["id"], "repetition": right["repetition"],
              "sql": left.get("search_dish_ids"), "hybrid": right.get("search_dish_ids")}
@@ -594,3 +969,20 @@ def run_comparison(
     }
     reports["comparison"] = delta
     return reports
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Validate a retrieval comparison fixture offline.")
+    parser.add_argument("--validate", type=Path, required=True, help="Path to fixture JSON file")
+    args = parser.parse_args(argv)
+    try:
+        summary = validate_fixture(args.validate)
+    except DirectCheckError as error:
+        print(json.dumps({"valid": False, "error": str(error)}, indent=2))
+        return 1
+    print(json.dumps(summary, indent=2))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

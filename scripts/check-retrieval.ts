@@ -8,7 +8,51 @@ import { parseEnv } from "node:util";
 import { parseGate1BackendEnv } from "../backend/config/env";
 import { verifiedDatabaseUrl } from "../backend/db/migration-target";
 
+function parseArgs(argv: string[]) {
+  let fixture: string | undefined;
+  let outputDir = "evals/results";
+  let dryRun = false;
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i];
+    if (arg === "--fixture") {
+      fixture = argv[++i];
+      if (!fixture) throw new Error("Missing path after --fixture");
+    } else if (arg === "--output-dir") {
+      outputDir = argv[++i] ?? "";
+      if (!outputDir) throw new Error("Missing path after --output-dir");
+    } else if (arg === "--dry-run") {
+      dryRun = true;
+    } else if (arg.startsWith("-")) {
+      throw new Error(`Unknown option: ${arg}`);
+    } else {
+      outputDir = arg;
+    }
+  }
+  return { fixture, outputDir, dryRun };
+}
+
+async function validateFixture(fixturePath: string) {
+  const validator = spawn(
+    ".twiggy/bin/python",
+    ["evals/retrieval_eval.py", "--validate", fixturePath],
+    { stdio: "inherit" },
+  );
+  const code = await new Promise<number>((resolve, reject) => {
+    validator.once("error", reject);
+    validator.once("close", (status) => resolve(status ?? 1));
+  });
+  if (code !== 0) {
+    throw new Error(`Retrieval fixture validation failed: ${fixturePath}`);
+  }
+}
+
 async function main() {
+  const options = parseArgs(process.argv.slice(2));
+  const selectedFixture = options.fixture ?? "evals/datasets/gate-2.10.json";
+  // Validate schema, label eligibility and fallback probe before reading .env or starting servers.
+  await validateFixture(selectedFixture);
+  if (options.dryRun) return;
+
   const configured = parseEnv(readFileSync(".env", "utf8"));
   const settings = parseGate1BackendEnv(configured);
   const database = verifiedDatabaseUrl(settings, "DATABASE_URL");
@@ -67,25 +111,23 @@ async function main() {
         );
       cli.push(`--${mode}-url`, origin, `--${mode}-audit`, audit);
     }
-    const worker = spawn(
-      ".twiggy/bin/python",
-      [
-        "evals/runner.py",
-        "--mode",
-        "retrieval",
-        ...cli,
-        "--output-dir",
-        process.argv[2] ?? "evals/results",
-      ],
-      {
-        stdio: "inherit",
-        env: {
-          ...process.env,
-          TWIGGY_EVAL_AUTH_ORIGIN: settings.NEXT_PUBLIC_SUPABASE_URL,
-          TWIGGY_EVAL_AUTH_SECRET: settings.SUPABASE_SECRET_KEY,
-        },
+    const runnerArgs = [
+      "evals/runner.py",
+      "--mode",
+      "retrieval",
+      ...cli,
+      "--output-dir",
+      options.outputDir,
+    ];
+    if (options.fixture) runnerArgs.push("--fixture", options.fixture);
+    const worker = spawn(".twiggy/bin/python", runnerArgs, {
+      stdio: "inherit",
+      env: {
+        ...process.env,
+        TWIGGY_EVAL_AUTH_ORIGIN: settings.NEXT_PUBLIC_SUPABASE_URL,
+        TWIGGY_EVAL_AUTH_SECRET: settings.SUPABASE_SECRET_KEY,
       },
-    );
+    });
     process.exitCode = await new Promise<number>((resolve, reject) => {
       worker.once("error", reject);
       worker.once("close", (code) => resolve(code ?? 1));
