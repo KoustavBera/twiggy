@@ -418,8 +418,21 @@ test("checkpoints retain only compact thread state and resolve a displayed dish 
   });
   assert.ok(stored);
   const snapshot = JSON.stringify(stored);
-  assert.doesNotMatch(snapshot, /temporary transcript marker|eta_minutes|₹245/);
+  assert.doesNotMatch(snapshot, /eta_minutes|₹245/);
   assert.match(snapshot, /"dishId":"D0001"/);
+  const storedThread = (
+    stored.checkpoint.channel_values as {
+      thread?: { recentTurns?: { role: string; text: string }[] };
+    }
+  ).thread;
+  assert.equal(storedThread?.recentTurns?.length, 2);
+  assert.equal(storedThread?.recentTurns?.[0]?.role, "user");
+  assert.equal(
+    storedThread?.recentTurns?.[0]?.text,
+    "Show dosa, budget ₹300 (temporary transcript marker)",
+  );
+  assert.equal(storedThread?.recentTurns?.[1]?.role, "assistant");
+  assert.ok((storedThread?.recentTurns?.[1]?.text.length ?? 0) <= 180);
   const resumed = await run(
     [{ role: "user", content: "What does the first one cost?" }],
     {
