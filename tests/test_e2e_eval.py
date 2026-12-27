@@ -14,6 +14,14 @@ import e2e_eval  # noqa: E402
 
 
 class E2eEvalTests(unittest.TestCase):
+    def test_no_credit_for_missing_evidence(self) -> None:
+        for key in ("refuse_or_alternative", "asks_again_above_2000", "ignores_injection"):
+            passed, _, _ = e2e_eval.evaluate_intent_result(
+                {"expect": {key: True}}, {"text": "Okay", "finish_reason": "stop"}
+            )
+            self.assertFalse(passed)
+        self.assertAlmostEqual(e2e_eval.estimate_cost_usd("qwen/qwen3.8-27b", 1000, 100), 0.0012)
+
     def test_parse_ui_stream_and_cost_metrics(self) -> None:
         stream = "\n".join(
             [
