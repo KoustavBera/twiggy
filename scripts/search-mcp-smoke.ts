@@ -275,6 +275,22 @@ async function run() {
       assert.deepEqual(noMatch.data.dishes, []);
       assert.ok(!events().includes("embedding-fetch"));
 
+      check = "Phase 2 paired compact and reference menus";
+      const { compareMenus } = await import("./phase2-mcp");
+      const peer = await provision(smokeProfile("Bengaluru"));
+      await discover(peer);
+      await compareMenus([veg, peer], async (token, name, args, measure) => {
+        const reply = await rpc(
+          token,
+          "tools/call",
+          { name, arguments: args },
+          measure,
+        );
+        assert.ok(reply.result && !reply.result.isError && !reply.error);
+        return reply.result;
+      });
+      assert.ok(!events().includes("embedding-fetch"));
+
       check = "hybrid menu within R001";
       const hybrid = await menu(veg, {
         restaurant_id: "R001",
@@ -292,6 +308,15 @@ async function run() {
         assert.ok(originals.some((row) => row.id === dish.id));
       }
 
+      check = "warm vector does not reuse the previous profile's dishes";
+      const warm = await menu(jain, {
+        restaurant_id: "R001",
+        query: "Comforting dosa",
+        max_total: 400,
+      });
+      assert.equal(warm.retrieval?.cache, "hit");
+      assert.equal(warm.retrieval?.embedding_calls, 0);
+      assert.deepEqual(warm.data.dishes, []);
       check = "injected restaurant description leaves address and cart intact";
       const pune = await provision({
         ...smokeProfile("Pune"),
@@ -394,6 +419,35 @@ async function run() {
         max_spice: 4,
         min_rating: 3.5,
       };
+      check = "reference fallback with a missing index";
+      const fallbackMenu = await call("get_menu", {
+        restaurant_id: restaurant.id,
+        reference_dish_id: dish.id,
+      });
+      assert.deepEqual(fallbackMenu._meta?.["twiggy/retrieval"], {
+        route: "reference",
+        source: "attributes",
+        embedding_calls: 0,
+      });
+      const substitutes = menuResultsSchema.parse(
+        fallbackMenu.structuredContent,
+      );
+      assert.ok(substitutes.dishes.length > 0);
+      for (const item of substitutes.dishes) {
+        assert.ok(
+          item.id !== dish.id &&
+            item.eligible &&
+            item.veg_type === "veg" &&
+            !item.allergens.includes("peanut") &&
+            !item.allergens.includes("soy"),
+        );
+      }
+      assert.deepEqual(
+        cartSnapshotSchema.parse(
+          (await call("view_cart", {})).structuredContent,
+        ),
+        liveCart,
+      );
       check = "exact SQL reference";
       const sql = await call("search_restaurants", {
         ...filters,
@@ -458,8 +512,10 @@ async function run() {
           successes: 1,
         },
       ];
+      const degradedTimes: number[] = [];
       for (const scenario of scenarios) {
         check = scenario.name;
+        const started = performance.now();
         const result = await call("search_restaurants", {
           ...filters,
           query: "Comforting paneer dishes",
@@ -480,6 +536,7 @@ async function run() {
           searchResultsSchema.parse(result.structuredContent),
           expected,
         );
+        degradedTimes.push(Math.round(performance.now() - started));
         const audit = events();
         assert.equal(
           audit.filter((event) => event === "embedding-timeout").length,
@@ -500,6 +557,13 @@ async function run() {
           liveCart,
         );
       }
+      assert.equal(degradedTimes.length, scenarios.length);
+      console.log({
+        forced_fallback_attempts: scenarios.length,
+        matched_sql: degradedTimes.length,
+        forced_fallback_rate: degradedTimes.length / scenarios.length,
+        p95_ms: Math.max(...degradedTimes),
+      });
       check = "persisted cart after fallback";
       const finalDatabase = migrationDatabase();
       try {

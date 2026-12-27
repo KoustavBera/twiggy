@@ -16,3 +16,11 @@ Call `get_menu` with `{"restaurant_id":"R001"}` to browse. The response identifi
 Adding a query or structured search filters selects targeted mode. The shared search service applies the restaurant ID in SQL before ranking and returns up to three eligible matches in the same dish shape. Unsupported or unavailable matches return an empty list. A validly shaped ID missing from the catalogue returns a restaurant-not-found tool error. Cart mutation will recheck the selected dish when Gate 2.7 adds `add_to_cart`.
 
 Run `npm run check:menu` for the direct MCP checks against seeded Twiggy Supabase with the active Gemini index and configured key.
+
+## Gate 4 Phase 2 amendment · 27 December 2026
+
+`get_menu` accepts an optional `reference_dish_id` from the supplied restaurant. Optional `milder: true` means strictly lower catalogue spice. A relative flag without a reference or a foreign reference fails. Bare browsing is unchanged. The source need not be orderable, but cannot appear among the results.
+
+The shared search service applies SQL eligibility and requested attributes, then uses the current model version's stored reference vector for cosine ordering in hybrid mode. SQL mode, missing reference vectors and index errors use attribute similarity. Prefer matching type, overlapping name words and similar heat, with ordinary ranking as the stable tie break. Explicit price or ETA ordering takes precedence. No new query vector is needed. Retrieval metadata reports `route=reference`, `source=stored-vector|attributes` and zero embedding calls.
+
+For a reference in the authenticated cart, intersect active order diet, allergen exclusions and ETA with the search. Reserve the other lines' snapshot total and account for the inherited quantity when applying an explicit order cap. This is advisory discovery. The existing transactional swap still requotes the entire cart. The Genie decision `find_substitute` reads the cart and resolves the source before calling the menu. A missing or ambiguous source prompts clarification. A later explicit choice is required to mutate the cart. No new MCP tool or persistence schema.

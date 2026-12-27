@@ -49,7 +49,11 @@ const contextPhrases = [
   ["for", "breakfast"],
 ];
 
-export function routeSearchQuery(query?: string, preference?: string) {
+export function routeSearchQuery(
+  query?: string,
+  preference?: string,
+  extraDescriptors: ReadonlySet<string> = new Set(),
+) {
   // New clients separate soft descriptions from literal names. Keep the legacy
   // query-only router for compatibility with existing clients.
   if (preference) {
@@ -85,7 +89,8 @@ export function routeSearchQuery(query?: string, preference?: string) {
 
   const descriptors = words.map(
     (word, index) =>
-      !protectedPositions.has(index) && descriptiveTerms.has(word),
+      !protectedPositions.has(index) &&
+      (descriptiveTerms.has(word) || extraDescriptors.has(word)),
   );
   if (!descriptors.some(Boolean)) return { route: "exact" } as const;
 

@@ -65,7 +65,7 @@ type RestaurantMatch = {
   dishes: z.input<typeof dishMatchSchema>[];
 };
 
-function groupRankedDishes(
+export function groupRankedDishes(
   rows: readonly SearchCandidate[],
   limit: number = sqlRanking.defaultRestaurantLimit,
 ) {
@@ -167,15 +167,19 @@ export function mergeHybridResults(
   vector: readonly SearchCandidate[],
   limit?: number,
   sort?: SearchArguments["sort_by"],
+  vectorWeight = 1,
 ) {
   const scores = new Map<string, { row: SearchCandidate; score: number }>();
-  for (const candidates of [keyword, vector]) {
+  for (const [candidates, weight] of [
+    [keyword, 1],
+    [vector, vectorWeight],
+  ] as const) {
     for (const [index, row] of candidates.entries()) {
       const previous = scores.get(row.dish_id);
-      // Reciprocal rank fusion gives both ranked lists equal weight.
+      // Reciprocal rank fusion defaults to equal weights.
       scores.set(row.dish_id, {
         row: previous?.row ?? row,
-        score: (previous?.score ?? 0) + 1 / (60 + index + 1),
+        score: (previous?.score ?? 0) + weight / (60 + index + 1),
       });
     }
   }
@@ -189,4 +193,72 @@ export function mergeHybridResults(
     ranked.map(({ row }) => row),
     limit,
   );
+}
+
+// The caller supplies SQL-eligible rows. A reference is evidence for similarity,
+// never an additional candidate or an exception to literal requirements.
+export function rankSubstitutes(
+  rows: readonly SearchCandidate[],
+  reference: Pick<
+    SearchCandidate,
+    "dish_id" | "restaurant_id" | "dish_name" | "spice_level" | "veg_type"
+  >,
+  options: SearchArguments,
+  nearest: readonly string[],
+) {
+  const positions = new Map(nearest.map((id, i) => [id, i]));
+  const words = new Set(searchWords(reference.dish_name));
+  const distance = (row: SearchCandidate) =>
+    positions.get(row.dish_id) ??
+    nearest.length +
+      (row.veg_type === reference.veg_type ? 0 : 12) +
+      (searchWords(row.dish_name).some((word) => words.has(word)) ? 0 : 6) +
+      Math.abs(row.spice_level - reference.spice_level);
+  return rankKeywordCandidates(
+    rows.filter(
+      (r) =>
+        r.restaurant_id === reference.restaurant_id &&
+        r.dish_id !== reference.dish_id,
+    ),
+    options,
+  ).sort(
+    (a, b) =>
+      comparePreference(a, b, options.sort_by) || distance(a) - distance(b),
+  );
+}
+
+// Only communicate limits for one jointly feasible request. Never return a
+// dish, ID or orderable suggestion from the diagnostic query.
+export function requiredChanges(
+  rows: readonly SearchCandidate[],
+  options: SearchArguments,
+) {
+  const budget = options.max_total,
+    eta = options.max_eta_minutes;
+  const terms = searchWords(options.query ?? "");
+  if (options.query && !terms.length) return;
+  const pairs = rows
+    .filter((row) => {
+      const words = new Set(
+        searchWords(
+          [row.dish_name, row.restaurant_name, row.cuisine].join(" "),
+        ),
+      );
+      return terms.every((term) => words.has(term));
+    })
+    .map((row) => ({
+      ...(budget !== undefined && row.price > budget
+        ? { max_total: row.price }
+        : {}),
+      ...(eta !== undefined && row.eta_minutes > eta
+        ? { max_eta_minutes: row.eta_minutes }
+        : {}),
+    }));
+  const best = pairs.sort(
+    (a, b) =>
+      Object.keys(a).length - Object.keys(b).length ||
+      (a.max_total ?? 0) - (b.max_total ?? 0) ||
+      (a.max_eta_minutes ?? 0) - (b.max_eta_minutes ?? 0),
+  )[0];
+  return best && Object.keys(best).length ? best : undefined;
 }

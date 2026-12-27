@@ -1,4 +1,4 @@
-import { and, asc, eq, gte, inArray, lte, sql } from "drizzle-orm";
+import { and, asc, eq, gte, ne, lt, inArray, lte, sql } from "drizzle-orm";
 import { z } from "zod";
 import {
   dishMatchSchema,
@@ -7,7 +7,7 @@ import {
 } from "../contracts/search";
 import { openDatabase } from "../db/client";
 import { indexVersion } from "../db/dish-index";
-import { dishEmbeddings, dishes, restaurants } from "../db/schema";
+import { carts, dishEmbeddings, dishes, restaurants } from "../db/schema";
 import {
   dishEtaMinutes,
   eligibleDishConditions,
@@ -18,10 +18,13 @@ import { readOrderingProfile } from "./profile";
 import { encodeQuery } from "./query-embedding";
 import { createQueryEmbeddingCache } from "./query-embedding-cache";
 import {
+  groupRankedDishes,
   filterMixedCandidates,
   mergeHybridResults,
   rankKeywordCandidates,
   rankSearchResults,
+  rankSubstitutes,
+  requiredChanges,
 } from "./search-ranking";
 import { routeSearchQuery } from "./search-routing";
 
@@ -40,7 +43,12 @@ const candidateSchema = dishMatchSchema.omit({ id: true, name: true }).extend({
 export async function searchRestaurants(
   userId: string,
   input: unknown,
-  scope?: { restaurantId: string; connection: ReturnType<typeof openDatabase> },
+  scope?: {
+    restaurantId: string;
+    referenceId?: string;
+    milder?: boolean;
+    connection: ReturnType<typeof openDatabase>;
+  },
 ) {
   const mode = process.env.RETRIEVAL_MODE ?? "sql";
   if (mode !== "sql" && mode !== "hybrid") {
@@ -67,49 +75,175 @@ export async function searchRestaurants(
       max_total,
       max_eta_minutes,
     });
-    const eligibleRows = db
-      .select({
-        dish_id: dishes.id,
-        dish_name: dishes.name,
-        price: dishes.price,
-        spice_level: dishes.spice_level,
-        veg_type: dishes.veg_type,
-        jain_friendly: dishes.jain_friendly,
-        allergens: dishes.allergens,
-        eta_minutes: dishEtaMinutes(constraints.destination),
-        restaurant_id: restaurants.id,
-        restaurant_name: restaurants.name,
-        restaurant_rating: restaurants.rating,
-        cuisine: restaurants.cuisine,
-        city: restaurants.city,
-      })
-      .from(dishes)
-      .innerJoin(restaurants, eq(dishes.restaurant_id, restaurants.id))
-      .where(
-        and(
-          eligibleDishConditions(constraints),
-          scope ? eq(restaurants.id, scope.restaurantId) : undefined,
-          options.cuisine === undefined
-            ? undefined
-            : eq(
-                sql`lower(${restaurants.cuisine})`,
-                options.cuisine.toLowerCase(),
+    const reference = scope?.referenceId
+      ? (
+          await db
+            .select({
+              dish_id: dishes.id,
+              restaurant_id: dishes.restaurant_id,
+              dish_name: dishes.name,
+              veg_type: dishes.veg_type,
+              spice_level: dishes.spice_level,
+            })
+            .from(dishes)
+            .where(
+              and(
+                eq(dishes.id, scope.referenceId),
+                eq(dishes.restaurant_id, scope.restaurantId),
               ),
-          options.min_rating === undefined
-            ? undefined
-            : gte(restaurants.rating, options.min_rating),
-          options.dish_type === undefined
-            ? undefined
-            : eq(dishes.veg_type, options.dish_type),
-          options.min_spice === undefined
-            ? undefined
-            : gte(dishes.spice_level, options.min_spice),
-          options.max_spice === undefined
-            ? undefined
-            : lte(dishes.spice_level, options.max_spice),
-        ),
+            )
+        )[0]
+      : undefined;
+    if (scope?.referenceId && !reference)
+      throw new OrderingConstraintError(
+        "Reference dish does not belong to this restaurant.",
       );
+    if (reference) {
+      const [cart] = await db
+        .select({ constraints: carts.constraints, snapshot: carts.snapshot })
+        .from(carts)
+        .where(eq(carts.userId, userId));
+      const line = cart?.snapshot.items.find(
+        (i) => i.dish_id === reference.dish_id,
+      );
+      if (cart && line) {
+        const active = cart.constraints;
+        const diets = ["jain", "veg", "eggetarian", "nonveg"];
+        if (
+          active.diet &&
+          diets.indexOf(active.diet) < diets.indexOf(constraints.diet)
+        )
+          constraints.diet = active.diet;
+        constraints.allergens = [
+          ...new Set([
+            ...constraints.allergens,
+            ...(active.exclude_allergens ?? []),
+          ]),
+        ];
+        if (active.max_eta_minutes !== undefined)
+          constraints.max_eta_minutes = Math.min(
+            constraints.max_eta_minutes ?? Infinity,
+            active.max_eta_minutes,
+          );
+        if (active.max_total !== undefined) {
+          const remaining =
+            active.max_total -
+            cart.snapshot.total +
+            line.quantity * line.unit_price;
+          constraints.max_total = Math.min(
+            constraints.max_total ?? Infinity,
+            Math.floor(remaining / line.quantity),
+          );
+        }
+      }
+    }
+    const selectRows = (limits: typeof constraints) =>
+      db
+        .select({
+          dish_id: dishes.id,
+          dish_name: dishes.name,
+          price: dishes.price,
+          spice_level: dishes.spice_level,
+          veg_type: dishes.veg_type,
+          jain_friendly: dishes.jain_friendly,
+          allergens: dishes.allergens,
+          eta_minutes: dishEtaMinutes(constraints.destination),
+          restaurant_id: restaurants.id,
+          restaurant_name: restaurants.name,
+          restaurant_rating: restaurants.rating,
+          cuisine: restaurants.cuisine,
+          city: restaurants.city,
+        })
+        .from(dishes)
+        .innerJoin(restaurants, eq(dishes.restaurant_id, restaurants.id))
+        .where(
+          and(
+            eligibleDishConditions(limits),
+            reference ? ne(dishes.id, reference.dish_id) : undefined,
+            reference && scope?.milder
+              ? lt(dishes.spice_level, reference.spice_level)
+              : undefined,
+            scope ? eq(restaurants.id, scope.restaurantId) : undefined,
+            options.cuisine === undefined
+              ? undefined
+              : eq(
+                  sql`lower(${restaurants.cuisine})`,
+                  options.cuisine.toLowerCase(),
+                ),
+            options.min_rating === undefined
+              ? undefined
+              : gte(restaurants.rating, options.min_rating),
+            options.dish_type === undefined
+              ? undefined
+              : eq(dishes.veg_type, options.dish_type),
+            options.min_spice === undefined
+              ? undefined
+              : gte(dishes.spice_level, options.min_spice),
+            options.max_spice === undefined
+              ? undefined
+              : lte(dishes.spice_level, options.max_spice),
+          ),
+        );
+    const eligibleRows = selectRows(constraints);
     const route = routing?.route;
+    async function finish(results: ReturnType<typeof rankSearchResults>) {
+      if (
+        !results.restaurants.length &&
+        !reference &&
+        (max_total !== undefined || max_eta_minutes !== undefined) &&
+        (!options.query || !route || route === "exact" || options.preference)
+      ) {
+        const diagnostics = await selectRows({
+          ...constraints,
+          max_total: undefined,
+          max_eta_minutes: undefined,
+        });
+        const changes = requiredChanges(
+          candidateSchema.array().parse(diagnostics),
+          { query: options.query, max_total, max_eta_minutes },
+        );
+        if (changes)
+          return searchResultsSchema.parse({
+            ...results,
+            required_changes: changes,
+          });
+      }
+      return searchResultsSchema.parse(results);
+    }
+    if (reference) {
+      const rows = candidateSchema.array().parse(await eligibleRows);
+      let nearest: string[] = [];
+      if (mode === "hybrid" && rows.length) {
+        const vector = sql`(select embedding from twiggy_private.dish_embeddings where dish_id = ${reference.dish_id} and model_version = ${indexVersion})`;
+        const distance = sql<
+          number | null
+        >`${dishEmbeddings.embedding} OPERATOR(extensions.<=>) ${vector}`;
+        const matches = await db
+          .select({ id: dishEmbeddings.dish_id, distance })
+          .from(dishEmbeddings)
+          .where(
+            and(
+              eq(dishEmbeddings.model_version, indexVersion),
+              inArray(
+                dishEmbeddings.dish_id,
+                rows.map((r) => r.dish_id),
+              ),
+            ),
+          )
+          .orderBy(asc(distance), asc(dishEmbeddings.dish_id))
+          .catch(() => []);
+        nearest = matches.filter((m) => m.distance !== null).map((m) => m.id);
+      }
+      const sorted = rankSubstitutes(rows, reference, options, nearest);
+      return {
+        results: await finish(groupRankedDishes(sorted, 1)),
+        retrieval: {
+          route: "reference",
+          source: nearest.length ? "stored-vector" : "attributes",
+          embedding_calls: 0,
+        },
+      };
+    }
     const requiredKeywords =
       routing && "requiredKeywords" in routing
         ? (routing.requiredKeywords ?? [])
@@ -123,7 +257,7 @@ export async function searchRestaurants(
         options,
       );
       return {
-        results: searchResultsSchema.parse(results),
+        results: await finish(results),
         retrieval: route ? { route, source: "sql" } : undefined,
       };
     }
@@ -147,7 +281,7 @@ export async function searchRestaurants(
     const keyword = ranked.slice(0, 30);
     if (!(options.preference ? ranked : eligible).length) {
       return {
-        results: searchResultsSchema.parse({ restaurants: [] }),
+        results: await finish({ restaurants: [] }),
         retrieval: { route, source: "sql", cache, embedding_calls },
       };
     }
@@ -181,7 +315,7 @@ export async function searchRestaurants(
     const retrieval = vector.length
       ? { route, source: "hybrid", cache, embedding_calls }
       : { route, source: "sql", degraded: true, cache, embedding_calls };
-    return { results: searchResultsSchema.parse(results), retrieval };
+    return { results: await finish(results), retrieval };
   } finally {
     if (!scope) await close();
   }

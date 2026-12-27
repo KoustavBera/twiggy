@@ -12,7 +12,7 @@ if curl --silent --max-time 2 --output /dev/null "$origin/api/health"; then
   exit 1
 fi
 
-npm run build
+if [[ "${TWIGGY_REUSE_BUILD:-0}" != 1 ]]; then npm run build; fi
 server_log=$(mktemp)
 server_options=()
 audit_path=

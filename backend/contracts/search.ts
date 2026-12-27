@@ -90,20 +90,40 @@ export const dishMatchSchema = z.strictObject({
   ),
 });
 
-export const searchResultsSchema = z.strictObject({
-  restaurants: z
-    .array(
-      z.strictObject({
-        id: z.string(),
-        name: z.string(),
-        cuisine: z.string(),
-        city: z.string(),
-        rating: z.number().min(0).max(5),
-        dishes: z.array(dishMatchSchema).min(1).max(3),
-      }),
-    )
-    .max(10),
-});
+export const changesSchema = z
+  .strictObject({
+    max_total: z.int().nonnegative().optional(),
+    max_eta_minutes: z.int().nonnegative().optional(),
+  })
+  .refine(
+    (value) =>
+      value.max_total !== undefined || value.max_eta_minutes !== undefined,
+  );
+export const searchResultsSchema = z
+  .strictObject({
+    required_changes: changesSchema
+      .optional()
+      .describe(
+        "Only for empty results. Example limits for a new search, never approved or applied.",
+      ),
+    restaurants: z
+      .array(
+        z.strictObject({
+          id: z.string(),
+          name: z.string(),
+          cuisine: z.string(),
+          city: z.string(),
+          rating: z.number().min(0).max(5),
+          dishes: z.array(dishMatchSchema).min(1).max(3),
+        }),
+      )
+      .max(10),
+  })
+  .refine(
+    ({ restaurants, required_changes }) =>
+      !required_changes || restaurants.length === 0,
+    { message: "Proposed changes require an empty result" },
+  );
 
 export type SearchArguments = z.input<typeof searchArgumentsSchema>;
 

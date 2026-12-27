@@ -31,6 +31,7 @@ from retrieval_eval import run_comparison
 
 ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_INTENTS_PATH = ROOT / "data" / "intents.json"
+DEFAULT_SUPPLEMENTAL_PATH = ROOT / "evals" / "datasets" / "supplemental-e2e.json"
 DEFAULT_RESULTS_DIR = ROOT / "evals" / "results"
 
 
@@ -38,6 +39,26 @@ def load_intents(path: Path = DEFAULT_INTENTS_PATH) -> list[dict[str, Any]]:
     """Load sample user intents from JSON."""
     with path.open("r", encoding="utf-8") as fh:
         return json.load(fh)
+
+
+def load_supplemental_scenarios(
+    path: Path = DEFAULT_SUPPLEMENTAL_PATH,
+) -> list[dict[str, Any]]:
+    """Load multi-turn supplemental E2E scenarios from JSON."""
+    with path.open("r", encoding="utf-8") as fh:
+        return json.load(fh)
+
+
+def summarize_supplemental(scenarios: list[dict[str, Any]]) -> dict[str, Any]:
+    """Summarize reachable supplemental multi-turn E2E scenario coverage."""
+    categories = Counter(item.get("category", "unknown") for item in scenarios)
+    total_turns = sum(len(item.get("turns", [])) for item in scenarios)
+    return {
+        "scenarios": len(scenarios),
+        "total_turns": total_turns,
+        "categories": dict(sorted(categories.items())),
+        "ids": [item.get("id") for item in scenarios],
+    }
 
 
 def summarize_coverage(intents: list[dict[str, Any]]) -> dict[str, Any]:
@@ -73,7 +94,11 @@ def write_report(report: dict[str, Any], output_dir: Path) -> Path:
     return out_path
 
 
-def run_dry(intents: list[dict[str, Any]], max_intents: int | None) -> dict[str, Any]:
+def run_dry(
+    intents: list[dict[str, Any]],
+    max_intents: int | None,
+    supplemental_scenarios: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
     """Run offline dataset and coverage checks without touching external services."""
     selected = intents[:max_intents] if max_intents else intents
     coverage = summarize_coverage(selected)
@@ -83,7 +108,7 @@ def run_dry(intents: list[dict[str, Any]], max_intents: int | None) -> dict[str,
     print(f"  Cities:         {coverage['cities']}")
     print(f"  Expectations:   {coverage['expectation_counts']}")
     print(f"  'make it two':  {coverage['standalone_make_it_two_rows']} standalone clarification rows")
-    return {
+    report: dict[str, Any] = {
         "mode": "dry-run",
         "timestamp": datetime.now(UTC).isoformat(),
         "model": os.getenv("MODEL_NAME", "openai/gpt-oss-120b"),
@@ -98,6 +123,14 @@ def run_dry(intents: list[dict[str, Any]], max_intents: int | None) -> dict[str,
             "estimated_cost_usd": None,
         },
     }
+    if supplemental_scenarios is not None:
+        supp_cov = summarize_supplemental(supplemental_scenarios)
+        print(
+            f"  Supplemental:   {supp_cov['scenarios']} multi-turn scenarios "
+            f"({supp_cov['total_turns']} turns) {supp_cov['categories']}"
+        )
+        report["supplemental_coverage"] = supp_cov
+    return report
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -113,6 +146,17 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         type=Path,
         default=DEFAULT_INTENTS_PATH,
         help="Path to intents JSON file",
+    )
+    parser.add_argument(
+        "--supplemental",
+        type=Path,
+        default=DEFAULT_SUPPLEMENTAL_PATH,
+        help="Path to multi-turn supplemental E2E scenarios JSON file",
+    )
+    parser.add_argument(
+        "--no-supplemental",
+        action="store_true",
+        help="Skip multi-turn supplemental scenarios in dry-run and e2e modes",
     )
     parser.add_argument(
         "--max-intents",
@@ -146,8 +190,13 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
+    supplemental = (
+        None
+        if args.no_supplemental or not args.supplemental.exists()
+        else load_supplemental_scenarios(args.supplemental)
+    )
     if args.mode == "dry-run":
-        report = run_dry(load_intents(args.intents), args.max_intents)
+        report = run_dry(load_intents(args.intents), args.max_intents, supplemental)
         if args.output_dir is not None:
             path = write_report(report, args.output_dir)
             print(f"  Report saved:   {path}")
@@ -196,20 +245,36 @@ def main(argv: list[str] | None = None) -> int:
         intents=intents,
         max_intents=args.max_intents,
         interval_ms=interval_ms,
+        supplemental_scenarios=supplemental,
     )
     metrics = report["metrics"]
     ts = metrics["task_success"]
-    print("Twiggy Genie Eval — End-to-End")
+    unexercised = report.get("supplied_summary", {}).get("unexercised_ids", [])
+    print("Twiggy Genie Eval — End-to-End (Supplied)")
     print(f"  Model:             {report['model']} (pricing as of {report['pricing_as_of']})")
     print(f"  Task success:      {ts['passed']}/{ts['total']} ({ts['rate'] * 100:.1f}%)")
+    if unexercised:
+        print(f"  Unexercised IDs:   {unexercised} (never counted as safety passes)")
     print(f"  Safety violations: {metrics['safety_violations']}")
     print(f"  Avg tool calls:    {metrics['avg_tool_calls']}")
     print(f"  Latency p50/p95:   {metrics['latency_p50_ms']} / {metrics['latency_p95_ms']} ms")
     print(f"  Tool p50/p95:      {metrics['tool_latency_p50_ms']} / {metrics['tool_latency_p95_ms']} ms")
     print(f"  Estimated cost:    ${metrics['estimated_cost_usd']}")
+    supp = report.get("supplemental")
+    if supp:
+        sm = supp["metrics"]
+        sts = sm["task_success"]
+        print("Twiggy Genie Eval — End-to-End (Supplemental Multi-Turn)")
+        print(f"  Task success:      {sts['passed']}/{sts['total']} ({sts['rate'] * 100:.1f}%)")
+        print(f"  Safety violations: {sm['safety_violations']}")
+        print(f"  Avg tool calls:    {sm['avg_tool_calls']}")
+        print(f"  Latency p50/p95:   {sm['latency_p50_ms']} / {sm['latency_p95_ms']} ms")
+        print(f"  Tool p50/p95:      {sm['tool_latency_p50_ms']} / {sm['tool_latency_p95_ms']} ms")
+        print(f"  Estimated cost:    ${sm['estimated_cost_usd']}")
     path = write_report(report, args.output_dir or DEFAULT_RESULTS_DIR)
     print(f"  Report saved:      {path}")
-    return 0 if report["passed"] else 1
+    all_passed = report["passed"] and (supp["passed"] if supp else True)
+    return 0 if all_passed else 1
 
 
 if __name__ == "__main__":

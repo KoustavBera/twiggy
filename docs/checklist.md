@@ -118,7 +118,7 @@ Reproduce with `node --import tsx scripts/cart-mcp-smoke.ts http://127.0.0.1:310
 - [ ] **3.6a** Genie approval and decline, and a literal server restart in both modes remain to be exercised. No Groq calls during local MCP verification.
 
 - [x] **3.7–3.7a · Local MCP** Verified search, menu, cart read, add, preview, placement, tracking and cancellation with both extensions registered. Used separate orders for delivery and cancellation. History tests covered two-user isolation, empty results, limits and stable timestamp ties. No Groq calls.
-- [ ] **3.7 · Release verification** Deployed MCP replay and Commerce API parity remain open.
+- [x] **3.7 · Release verification** Verified on `https://twiggy-iota-nine.vercel.app` (27 December 2026, 0 Groq calls, two isolated eval accounts, tokens & IDs redacted): auth rejection (`401` on `/mcp` missing/invalid bearer and `/api/cart`), `tools/list` 10/10 exact match, `search_restaurants` parity (9 dish IDs matched `POST /api/restaurants/search`), `get_menu` (`R001` returned 25 dishes; `R023` description omitted), `add_to_cart` + `view_cart` parity (`total=INR 272, rev=1` matched `GET /api/cart`), `update_cart` (`set_quantity(2)` → `INR 544`, `clear` → `INR 0`), standard order lifecycle (placed & cancelled `INR 544`, foreign `track_order`/`cancel_order` rejected), high-value >₹2,000 lifecycle (`INR 2,176`, two distinct IDs, both replays rejected, `get_order_history` A=2 / B=0).
 
 Reproduce on a local build in SQL retrieval and normal delivery mode with `node --import tsx scripts/preview-mcp-smoke.ts http://127.0.0.1:3120 --history`.
 
@@ -127,6 +127,16 @@ Reproduce on a local build in SQL retrieval and normal delivery mode with `node 
 
 ## Gate 4 · Retrieval and Genie in three phases
 
-- [ ] **Phase 1 · Baseline (4.1)** Save paired local MCP SQL and hybrid reports, compare safety, success, calls, latency and cost, then prioritize the biggest gap.
-- [ ] **Phase 2 · Code and focused checks (4.2–4.2f, 4.3–4.4)** Improve ranking, substitutions, explanations and alternatives. Measure changes separately against the [baseline](roadmap.md#benchmark-protocol). Record any deferred experiments.
-- [ ] **Phase 3 · Genie and final evidence (4.2g, 4.5–4.7)** Run regressions and held-out comparison, document a failure and passing fix, and verify zero safety violations. Record live model results and user-run browser checks separately. Keep unverified requirements open.
+- [x] **Phase 1 · Baseline (4.1)** Paired local MCP SQL vs hybrid reports saved under `evals/baselines/gate-2.10/` (both 9/9 attempts, 0 safety violations, 5/5 labeled top-3 hits, hybrid moved `Rasmalai` from #3 → #1; exact/filter-only made 0 embedding calls; forced timeout fell back cleanly to SQL).
+- [ ] **Phase 2 · Implementation ready for user verification (27 December 2026).** [Commands, expected results, comparisons and limitations](gate-4-phase-2.md). Preserve the historical baseline. No new test, benchmark or deployment pass claimed.
+  - [ ] **4.2 · Compact results** Run the paired two-user MCP comparison in `check:menu`. Record equal IDs, calls, bytes, payload tokens and latency with and without full browsing.
+  - [ ] **4.2a · Routing** Run the component route labels and candidate descriptor checks. Verify exact and filter-only requests incur zero embedding fetches using the menu audit.
+  - [ ] **4.2b · Fields and depth** Run the opt-in Gemini sample. Compare trusted fields versus names and depth 30 versus 3/10. Record top-three hits, local timing and projected index spend.
+  - [ ] **4.2c · Cache** Compare 60/300/900-second retention, hits, estimated spend and simulated cold/warm latency. Confirm the live Jain warm-cache isolation case.
+  - [ ] **4.2d · Fusion** Compare vector weights 0.5/1/2, stable repeats, literal matches and separate dev/held-out hit deltas. Record regressions.
+  - [ ] **4.2e · Degradation** Compare simulated 1/2.5/10-second cutoffs. Confirm real forced timeout and missing-index SQL parity, success, p95 and unchanged cart with `check:search-fallback`.
+  - [ ] **4.2f · Substitutions** Verify [reference menus](adr/002-adaptive-menu.md), strictly lower heat, stored vectors and attribute fallback, zero query embeddings, call/token comparison and no cart edits.
+  - [ ] **4.3 · Explanations** Verify each price, ETA, spice level and allergen tag against returned facts, including one eligible option and the medical caveat.
+  - [ ] **4.4 · Alternatives** Verify incompatible, missing and over-budget cases, [joint budget and ETA diagnostics](adr/007-recommendation-filters.md), one flexible question and unchanged cart.
+  - [ ] **Closeout** Record user-run focused checks, CI, build and report paths. Decide which settings to retain from measured results. No automatic tuning or catalogue rewrite. Keep the larger semantic release comparison in Phase 3.
+- [ ] **Phase 3 · Genie and final evidence (4.2g, 4.5–4.7)** Documented real production failures, fixes, and passing replays (**4.7**): (a) `"Make it two"` after `add_to_cart` clarified unnecessarily → tightened `topic === "cart"` rule in `prompts/genie-v5.ts` → re-verified live (`Viewed cart · ₹124` → `Updated cart · ₹248`); (b) restaurant-switch tool pill showed a generic error string → added `readToolErrorText()` forwarding UUID-redacted MCP messages. Live `e2e` eval (**5.1 / 2.10**), remaining retrieval tuning checks (**4.2–4.4**), and final comparison report remain open.

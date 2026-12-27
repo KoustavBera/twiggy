@@ -16,8 +16,15 @@ import { readOrderingProfile } from "./profile";
 import { searchRestaurants } from "./search";
 
 export async function getMenu(userId: string, input: unknown) {
-  const { restaurant_id, ...filters } = menuArgumentsSchema.parse(input);
-  const targeted = Object.values(filters).some((value) => value !== undefined);
+  const { restaurant_id, reference_dish_id, milder, ...filters } =
+    menuArgumentsSchema.parse(input);
+  if (milder !== undefined && !reference_dish_id)
+    throw new OrderingConstraintError(
+      "A reference dish is required for relative heat.",
+    );
+  const targeted =
+    reference_dish_id ||
+    Object.values(filters).some((value) => value !== undefined);
   const connection = openDatabase(process.env.DATABASE_URL);
   const { db, close } = connection;
   try {
@@ -37,12 +44,17 @@ export async function getMenu(userId: string, input: unknown) {
     if (targeted) {
       const { results, retrieval } = await searchRestaurants(userId, filters, {
         restaurantId: restaurant.id,
+        referenceId: reference_dish_id,
+        milder,
         connection,
       });
       const matches = results.restaurants[0]?.dishes ?? [];
       return {
         menu: menuResultsSchema.parse({
           mode: "targeted",
+          ...(results.required_changes
+            ? { required_changes: results.required_changes }
+            : {}),
           restaurant,
           dishes: matches.map((dish) => ({
             ...dish,

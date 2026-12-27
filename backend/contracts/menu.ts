@@ -1,9 +1,24 @@
 import { z } from "zod";
-import { dishMatchSchema, searchArgumentsSchema } from "./search";
+import {
+  changesSchema,
+  dishMatchSchema,
+  searchArgumentsSchema,
+} from "./search";
 
 export const menuArgumentsSchema = searchArgumentsSchema
   .omit({ limit: true })
   .extend({
+    reference_dish_id: z
+      .string()
+      .regex(/^D[0-9]{4}$/)
+      .optional()
+      .describe(
+        "Find eligible substitutes for this dish in this restaurant without editing the cart.",
+      ),
+    milder: z
+      .boolean()
+      .optional()
+      .describe("Require strictly lower spice than reference_dish_id."),
     restaurant_id: z
       .string()
       .regex(/^R\d{3}$/)
@@ -39,12 +54,18 @@ const excludedDish = dishMatchSchema.extend({
 
 export const menuResultsSchema = z
   .strictObject({
+    required_changes: changesSchema.optional(),
     mode: z.enum(["browse", "targeted"]),
     restaurant: restaurantSchema,
     dishes: z.array(
       z.discriminatedUnion("eligible", [eligibleDish, excludedDish]),
     ),
   })
+  .refine(
+    ({ mode, dishes, required_changes }) =>
+      !required_changes || (mode === "targeted" && !dishes.length),
+    { message: "Proposed changes require an empty targeted menu" },
+  )
   .refine(
     ({ mode, dishes }) =>
       mode === "browse" || dishes.every((dish) => dish.eligible),

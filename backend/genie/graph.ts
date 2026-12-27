@@ -1,3 +1,4 @@
+import { describeDish, noMatch } from "./recommendations";
 import {
   Annotation,
   END,
@@ -153,7 +154,22 @@ const decisionSchema = z.discriminatedUnion("action", [
     heat,
     sort_by: sortBy,
     input: get_menu.inputSchema
-      .omit({ max_total: true, query: true, sort_by: true, ...heatFields })
+      .omit({
+        reference_dish_id: true,
+        milder: true,
+        max_total: true,
+        query: true,
+        sort_by: true,
+        ...heatFields,
+      })
+      .extend({ diet: eligibilityDiet }),
+  }),
+  z.strictObject({
+    action: z.literal("find_substitute"),
+    dish_id: dishIdSchema.nullable(),
+    milder: z.boolean(),
+    input: search_restaurants.inputSchema
+      .omit({ limit: true })
       .extend({ diet: eligibilityDiet }),
   }),
   z.strictObject({ action: z.literal("view_cart") }),
@@ -294,6 +310,10 @@ type ReadDecision = Extract<
   { action: "search_restaurants" | "get_menu" }
 >;
 type Plan =
+  | {
+      name: "find_substitute";
+      request: Extract<Decision, { action: "find_substitute" }>;
+    }
   | {
       name: "search_restaurants";
       input: z.output<typeof search_restaurants.inputSchema>;
@@ -451,7 +471,7 @@ function describeSearchFilters(
   const suffix: string[] = [];
   if (filters.query) suffix.push(`matching "${filters.query}"`);
   if (filters.max_total !== undefined) {
-    suffix.push(`under ₹${filters.max_total}`);
+    suffix.push(`up to ₹${filters.max_total}`);
   }
   if (filters.max_eta_minutes !== undefined) {
     suffix.push(`within ${filters.max_eta_minutes} min`);
@@ -628,6 +648,9 @@ function present(
       eta_minutes: number;
       spice_level: number;
       veg_type: "veg" | "egg" | "nonveg";
+      allergens: z.output<
+        typeof get_menu.outputSchema
+      >["dishes"][number]["allergens"];
     };
     restaurant: { id: string; name: string };
   }> =
@@ -652,7 +675,9 @@ function present(
         );
   if (!options.length)
     return {
-      text: "I couldn't find any eligible dishes matching those filters right now. Want to loosen one filter or try a different dish?",
+      text: noMatch(
+        "required_changes" in output ? output.required_changes : undefined,
+      ),
       displayed: [],
     };
 
@@ -661,10 +686,6 @@ function present(
       ? plan.input
       : {};
   const appliedMemory = memoryTrace?.applied ?? [];
-  const showHeat =
-    filters.min_spice !== undefined ||
-    filters.max_spice !== undefined ||
-    filters.preferred_spice !== undefined;
   if (filters.sort_by) {
     const field = filters.sort_by === "price" ? "price" : "eta_minutes";
     options.sort((a, b) => a.dish[field] - b.dish[field]);
@@ -692,17 +713,15 @@ function present(
   }
 
   const choices = shown.map(({ dish, restaurant }) => {
-    const details = [`₹${dish.price}`, `${dish.eta_minutes} min`];
-    if (showHeat) {
-      details.push(`heat ${dish.spice_level}/5`);
-    }
-    if (filters.dish_type) details.push(dish.veg_type);
+    const details = describeDish(dish);
     return name === "get_menu"
-      ? `• ${dish.name} · ${details.join(" · ")}`
-      : `• ${dish.name} — ${restaurant.name} · ${details.join(" · ")}`;
+      ? `• ${dish.name} · ${details}`
+      : `• ${dish.name} — ${restaurant.name} · ${details}`;
   });
 
   const lines = [leadIn, ...choices];
+  if (!filters.exclude_allergens?.length)
+    lines.push("Catalogue tags are not a medical guarantee.");
   if (filters.exclude_allergens?.length) {
     lines.push(
       "Allergen note: none of these have your excluded allergens listed in the catalogue (not a medical guarantee).",
@@ -720,6 +739,8 @@ function present(
     lines.push(
       "Want to check one of these menus, add one to your cart, or narrow by budget, spice, or delivery time?",
     );
+  } else if (plan.name === "get_menu" && plan.input.reference_dish_id) {
+    lines.push("The cart is unchanged. Which option should replace your item?");
   } else if (shown.length > 1) {
     lines.push("Want to add one to your cart or filter this menu further?");
   }
@@ -733,6 +754,15 @@ function present(
       restaurantName: restaurant.name,
     })),
   };
+}
+
+// A model decision is never sufficient authority for a pending write.
+function approvesPending(text: string, pending: PendingApproval) {
+  const normalized = text.trim().toLowerCase().replace(/[.!]+$/, "")
+    .replace(/,?\s+please$/, "").replace(/\s+/g, " ");
+  if (/^(yes|confirm|i confirm|approve|i approve|go ahead|do it|yes,? (confirm|go ahead|do it))$/.test(normalized)) return true;
+  return pending.kind === "order_preview" &&
+    /^(yes,? )?place (it|my order|the order)$/.test(normalized);
 }
 
 export function createGenieTurn(checkpointer?: BaseCheckpointSaver) {
@@ -762,9 +792,19 @@ export function createGenieTurn(checkpointer?: BaseCheckpointSaver) {
         ) {
           decision.preference = null;
         }
+        if (thread.pendingApproval) {
+          if (decision.action === "confirm_pending") {
+            if (!approvesPending(latestUserText(messages), thread.pendingApproval)) {
+              return { decision: { action: "decline_pending" } as const };
+            }
+          } else if (decision.action !== "decline_pending") {
+            // A later "yes" must never apply to a question from an earlier topic.
+            return { decision, thread: { ...thread, pendingApproval: null } };
+          }
+        }
         return { decision };
       } catch {
-        return { decision: null, failed: true };
+        return { decision: null, failed: true, thread: {...thread,pendingApproval:null} };
       }
     })
     .addNode("apply", ({ decision, thread = emptyThread }) => {
@@ -832,6 +872,9 @@ export function createGenieTurn(checkpointer?: BaseCheckpointSaver) {
             };
             break;
           }
+          case "find_substitute":
+            plan = { name: "find_substitute", request: decision };
+            break;
           case "get_menu":
             plan = {
               name: decision.action,
@@ -1089,7 +1132,48 @@ export function createGenieTurn(checkpointer?: BaseCheckpointSaver) {
 
       try {
         signal.throwIfAborted();
-        let activePlan = plan;
+        let activePlan: Plan = plan;
+        if (activePlan.name === "find_substitute") {
+          const request = activePlan.request;
+          const { raw, err } = await invokeTool("view_cart", {});
+          if (err) return { failed: true };
+          const cart = view_cart.outputSchema.parse(raw);
+          const line = request.dish_id
+            ? cart.items.find((item) => item.dish_id === request.dish_id)
+            : cart.items.length === 1
+              ? cart.items[0]
+              : undefined;
+          if (!line || !cart.restaurant)
+            return {
+              directReply: {
+                text: "Which item in your cart would you like to replace?",
+              },
+              toolLatencyMs: totalToolMs,
+              toolCallCount: calls,
+            };
+          const filters = applySearchChange(
+            thread.search,
+            "refine",
+            [
+              "query",
+              "preference",
+              "limit",
+              ...(request.milder
+                ? ["min_spice" as const, "preferred_spice" as const]
+                : []),
+            ],
+            request.input,
+          );
+          activePlan = {
+            name: "get_menu",
+            input: get_menu.inputSchema.parse({
+              ...filters,
+              restaurant_id: cart.restaurant.id,
+              reference_dish_id: line.dish_id,
+              milder: request.milder,
+            }),
+          };
+        }
         let memoryTrace: MemoryTrace | null = null;
         if (plan.name === "search_restaurants" && plan.recallMemory && memory) {
           const recalled = await memory.recallTastes(

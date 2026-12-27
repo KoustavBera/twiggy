@@ -405,3 +405,67 @@ test("restaurant switch requires explicit user approval before retrying add_to_c
   );
   assert.match(confirmed.text, /Updated your cart/);
 });
+
+test("a mistaken model confirmation cannot approve a refusal or conditional reply", async () => {
+  const run = createGenieTurn(new MemorySaver());
+  let placements = 0;
+  const tools = {
+    ...baseTools(),
+    place_order: async () => {
+      placements++;
+      return {order_id:orderId,status:"PLACED" as const,total:800,eta_minutes:25,can_cancel:true};
+    },
+  };
+  for (const reply of ["No", "Yes, but change it to one", "What if I say yes?", "Wait"]) {
+    const threadId = crypto.randomUUID();
+    await run([{role:"user",content:"Checkout"}],{decide:async()=>({action:"preview_order"}),tools},signal,threadId);
+    for(const content of [reply,"Yes"]){
+      await run([{role:"user",content}],{decide:async()=>({action:"confirm_pending"}),tools},signal,threadId);
+      assert.equal(placements,0);
+    }
+  }
+});
+
+test("a descriptive swap reads one cart and one targeted menu, without writing", async () => {
+  const calls: string[] = [];
+  const tools = {
+    ...baseTools(),
+    view_cart: async () => {
+      calls.push("cart");
+      return makeCart(400);
+    },
+    get_menu: async (input: unknown) => {
+      calls.push("menu");
+      assert.deepEqual(input, {
+        restaurant_id: "R001",
+        reference_dish_id: "D0002",
+        milder: true,
+      });
+      const { dishes, ...restaurant } = (await baseTools().search_restaurants())
+        .restaurants[0];
+      return {
+        mode: "targeted",
+        restaurant: { ...restaurant, is_open: true },
+        dishes: [{ ...dishes[0], eligible: true, exclusion_reasons: [] }],
+      };
+    },
+    update_cart: async () => assert.fail("unexpected swap"),
+  };
+  const turn = await createGenieTurn()(
+    [{ role: "user", content: "Swap it for something less spicy" }],
+    {
+      tools,
+      decide: async () => ({
+        action: "find_substitute",
+        dish_id: null,
+        milder: true,
+        input: {},
+      }),
+    },
+    signal,
+  );
+  assert.deepEqual(calls, ["cart", "menu"]);
+  assert.match(turn.text, /Margherita.*₹300.*25 min.*1\/5.*dairy/);
+  assert.doesNotMatch(turn.text, /Veg Pizza/);
+  assert.match(turn.text, /replace/i);
+});
