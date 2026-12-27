@@ -55,9 +55,6 @@ export const evalTokenRequestSchema = evalTokenBaseSchema.superRefine(
   validateProfileFields,
 );
 
-export const evalTokenRequestSchema =
-  evalTokenBaseSchema.superRefine(validateProfileFields);
-
 export const evalTokenResponseSchema = z.strictObject({
   token: z.string().min(1),
 });
