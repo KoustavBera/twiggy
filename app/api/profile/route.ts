@@ -4,7 +4,12 @@ import {
   readOrderingProfile,
   saveOrderingProfile,
 } from "../../../backend/commerce/profile";
+import { avatarPreferenceSchema } from "../../../backend/contracts/avatar";
 import { orderingProfileSchema } from "../../../backend/contracts/profile";
+
+const profileUpdateSchema = orderingProfileSchema.extend({
+  avatar: avatarPreferenceSchema.optional(),
+});
 
 export const runtime = "nodejs";
 
@@ -33,7 +38,7 @@ export async function PUT(request: Request) {
       const response = authJson({ error: auth.error }, auth.status);
       return auth.applyCookies ? auth.applyCookies(response) : response;
     }
-    const input = orderingProfileSchema.safeParse(
+    const input = profileUpdateSchema.safeParse(
       await request.json().catch(() => undefined),
     );
     if (!input.success) {
@@ -41,10 +46,15 @@ export async function PUT(request: Request) {
         authJson({ error: "Invalid ordering profile" }, 400),
       );
     }
+    const { avatar, ...orderingProfile } = input.data;
     return auth.identity.applyCookies(
       authJson(
         {
-          profile: await saveOrderingProfile(auth.identity.userId, input.data),
+          profile: await saveOrderingProfile(
+            auth.identity.userId,
+            orderingProfile,
+            avatar,
+          ),
         },
         200,
       ),

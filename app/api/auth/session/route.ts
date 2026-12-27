@@ -1,6 +1,6 @@
 import { verifyRequestIdentity } from "../../../../backend/auth/bearer";
 import { authJson } from "../../../../backend/auth/http";
-import { readOrderingProfile } from "../../../../backend/commerce/profile";
+import { readProfileWithAvatar } from "../../../../backend/commerce/profile";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -16,7 +16,9 @@ export async function GET(request: Request) {
       return result.applyCookies ? result.applyCookies(response) : response;
     }
 
-    const profile = await readOrderingProfile(result.identity.userId);
+    const { profile, avatar } = await readProfileWithAvatar(
+      result.identity.userId,
+    );
     return result.identity.applyCookies(
       authJson(
         {
@@ -24,8 +26,10 @@ export async function GET(request: Request) {
           user: {
             id: result.identity.userId,
             email: result.identity.email,
+            avatarUrl: result.identity.avatarUrl,
           },
           profile,
+          avatar,
         },
         200,
       ),

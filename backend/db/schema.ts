@@ -39,6 +39,8 @@ export const profilePersistenceChecks = privateSchema.table(
 export const profiles = privateSchema.table("profiles", {
   userId: uuid("user_id").primaryKey(),
   preferences: jsonb("preferences").$type<OrderingProfile>().notNull(),
+  avatarId: text("avatar_id"),
+  useOauthAvatar: boolean("use_oauth_avatar").notNull().default(true),
 });
 
 export const carts = privateSchema.table("carts", {

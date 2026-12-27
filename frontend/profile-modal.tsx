@@ -2,8 +2,14 @@
 
 import { Toast } from "./toast";
 import { useState, type FormEvent } from "react";
+import {
+  defaultAvatarId,
+  type AvatarPreference,
+} from "../backend/contracts/avatar";
 import type { OrderingProfile } from "../backend/contracts/profile";
+import type { AuthUser } from "./auth-screen";
 import { CloseIcon, GenieMark } from "./icons";
+import { AvatarPicker } from "./user-avatar";
 
 export const CITIES = [
   "Bengaluru",
@@ -38,15 +44,19 @@ export const ALLERGENS: Array<{
 ];
 
 export function ProfileForm({
+  user,
   initialProfile,
+  initialAvatar,
   mode,
   onSaved,
   onCancel,
   onUnauthorized,
 }: {
+  user: AuthUser;
   initialProfile: OrderingProfile | null;
+  initialAvatar: AvatarPreference;
   mode: "onboarding" | "edit";
-  onSaved: (profile: OrderingProfile) => void;
+  onSaved: (profile: OrderingProfile, avatar: AvatarPreference) => void;
   onCancel?: () => void;
   onUnauthorized?: () => void;
 }) {
@@ -59,6 +69,13 @@ export function ProfileForm({
   );
   const [allergens, setAllergens] = useState<OrderingProfile["allergens"]>(
     initialProfile?.allergens ?? [],
+  );
+  const [avatar, setAvatar] = useState<AvatarPreference>(
+    () =>
+      initialAvatar ?? {
+        avatarId: defaultAvatarId(user.id),
+        useOauthAvatar: true,
+      },
   );
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
@@ -106,7 +123,7 @@ export function ProfileForm({
         headers: {
           "Content-Type": "application/json",
         },
-        body: JSON.stringify(payload),
+        body: JSON.stringify({ ...payload, avatar }),
       });
       if (response.status === 401) {
         onUnauthorized?.();
@@ -118,7 +135,7 @@ export function ProfileForm({
         );
       }
       const data = (await response.json()) as { profile?: OrderingProfile };
-      onSaved(data.profile ?? payload);
+      onSaved(data.profile ?? payload, avatar);
     } catch (error) {
       setNotice(
         error instanceof Error
@@ -158,6 +175,8 @@ export function ProfileForm({
           </button>
         )}
       </div>
+
+      <AvatarPicker user={user} value={avatar} onChange={setAvatar} />
 
       <div className="field-row">
         <label className="field-group">

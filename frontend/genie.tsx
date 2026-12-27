@@ -1,6 +1,7 @@
 "use client";
 
 import { useChat } from "@ai-sdk/react";
+import Link from "next/link";
 import {
   DefaultChatTransport,
   getToolName,
@@ -16,6 +17,10 @@ import {
   type FormEvent,
   type KeyboardEvent,
 } from "react";
+import {
+  defaultAvatarId,
+  type AvatarPreference,
+} from "../backend/contracts/avatar";
 import type { OrderingProfile } from "../backend/contracts/profile";
 import { groqQuotaSchema, type GroqQuota } from "../backend/genie/quota";
 import { AuthScreen, type AuthUser } from "./auth-screen";
@@ -46,10 +51,10 @@ import {
   readChat,
   editChat,
 } from "./chat-history";
-import { Orders } from "./orders";
 import { Toast } from "./toast";
 import { ThemeToggle } from "./theme-toggle";
 import { MemoryTracePill, ToolActivityPill } from "./tool-activity";
+import { UserAvatar } from "./user-avatar";
 
 const transport = new DefaultChatTransport({
   api: "/api/chat",
@@ -497,10 +502,10 @@ export function Genie() {
     "loading" | "signed_out" | "signed_in"
   >("loading");
   const [user, setUser] = useState<AuthUser | null>(null);
-  const [ordersOpen, setOrdersOpen] = useState(false);
   const [feedback, setFeedback] = useState<{ message: string; time: number }>();
   const [authNotice, setAuthNotice] = useState("");
   const [profile, setProfile] = useState<OrderingProfile | null>(null);
+  const [avatar, setAvatar] = useState<AvatarPreference | null>(null);
   const [showProfileModal, setShowProfileModal] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
@@ -548,7 +553,10 @@ export function Genie() {
             const session = await response.json();
             if (!active) return;
             if (session.user?.id !== owner) window.location.reload();
-            else setProfile(session.profile ?? null);
+            else {
+              setProfile(session.profile ?? null);
+              if (session.avatar) setAvatar(session.avatar);
+            }
           })
           .catch(() =>
             setFeedback({
@@ -582,8 +590,12 @@ export function Genie() {
       /* Storage disabled */
     }
   }
-  function profileSaved(saved: OrderingProfile) {
+  function profileSaved(
+    saved: OrderingProfile,
+    savedAvatar: AvatarPreference,
+  ) {
     setProfile(saved);
+    setAvatar(savedAvatar);
     setShowProfileModal(false);
     setFeedback({ message: "Preferences saved", time: Date.now() });
     notifyTabs();
@@ -593,10 +605,10 @@ export function Genie() {
   const clearClientSession = useCallback(
     (resetCart: () => void, notice = "") => {
       resetCart();
-      setOrdersOpen(false);
       setFeedback(undefined);
       setUser(null);
       setProfile(null);
+      setAvatar(null);
       setConversationId("");
       setSessions([]);
       selection.current++;
@@ -649,11 +661,18 @@ export function Genie() {
           authenticated: boolean;
           user?: AuthUser;
           profile?: OrderingProfile | null;
+          avatar?: AvatarPreference;
         };
         if (cancelled) return;
         if (data.authenticated && data.user) {
           setUser(data.user);
           setProfile(data.profile ?? null);
+          setAvatar(
+            data.avatar ?? {
+              avatarId: defaultAvatarId(data.user.id),
+              useOauthAvatar: true,
+            },
+          );
           setConversationId(crypto.randomUUID());
           setAuthNotice("");
           setAuthStatus("signed_in");
@@ -753,11 +772,18 @@ export function Genie() {
   function handleAuthenticated(
     signedInUser: AuthUser,
     loadedProfile: OrderingProfile | null,
+    loadedAvatar?: AvatarPreference,
   ) {
     const id = crypto.randomUUID();
     notifyTabs();
     setUser(signedInUser);
     setProfile(loadedProfile);
+    setAvatar(
+      loadedAvatar ?? {
+        avatarId: defaultAvatarId(signedInUser.id),
+        useOauthAvatar: true,
+      },
+    );
     setConversationId(id);
     setSessions([]);
     selection.current++;
@@ -845,6 +871,10 @@ export function Genie() {
   }
 
   if (!profile) {
+    const activeAvatar: AvatarPreference = avatar ?? {
+      avatarId: defaultAvatarId(user.id),
+      useOauthAvatar: true,
+    };
     return (
       <main className="app-shell">
         <div className="floating-top-right topbar-right">
@@ -859,7 +889,9 @@ export function Genie() {
           </button>
         </div>
         <ProfileForm
+          user={user}
           initialProfile={null}
+          initialAvatar={activeAvatar}
           mode="onboarding"
           onSaved={profileSaved}
           onUnauthorized={handleUnauthorized}
@@ -868,6 +900,10 @@ export function Genie() {
     );
   }
 
+  const activeAvatar: AvatarPreference = avatar ?? {
+    avatarId: defaultAvatarId(user.id),
+    useOauthAvatar: true,
+  };
   const activeSession = sessions.find((item) => item.id === conversationId);
 
   return (
@@ -960,7 +996,7 @@ export function Genie() {
             onClick={() => setShowProfileModal(true)}
           >
             <div className="profile-avatar" aria-hidden="true">
-              {user?.email?.[0]?.toUpperCase() || "U"}
+              <UserAvatar user={user} avatar={activeAvatar} size={32} />
             </div>
             <div className="profile-meta">
               <span className="profile-title" title={user?.email ?? undefined}>
@@ -976,11 +1012,7 @@ export function Genie() {
             <SlidersIcon size={14} className="profile-edit-icon" />
           </button>
 
-          <button
-            type="button"
-            className="sidebar-signout-btn"
-            onClick={() => setOrdersOpen(true)}
-          >
+          <Link href="/orders" className="sidebar-signout-btn">
             <svg
               width="15"
               height="15"
@@ -992,8 +1024,8 @@ export function Genie() {
             >
               <path d="M5 3h14v18l-4-2-3 2-3-2-4 2zM8 8h8M8 13h6" />
             </svg>
-            View orders
-          </button>
+            <span>View orders</span>
+          </Link>
           <button
             type="button"
             className="sidebar-signout-btn"
@@ -1076,10 +1108,11 @@ export function Genie() {
             </button>
             <button
               type="button"
-              className="profile-chip-btn"
+              className="profile-chip-btn profile-chip-with-avatar"
               aria-label="Edit ordering preferences"
               onClick={() => setShowProfileModal(true)}
             >
+              <UserAvatar user={user} avatar={activeAvatar} size={22} />
               <span>{profile.city}</span>
               <span className="dot-sep" aria-hidden="true">
                 ·
@@ -1114,17 +1147,13 @@ export function Genie() {
       </div>
 
       {feedback && <Toast key={feedback.time} message={feedback.message} />}
-      {ordersOpen && (
-        <Orders
-          close={() => setOrdersOpen(false)}
-          expired={handleUnauthorized}
-        />
-      )}
       <CartPanel panel={cartPanel} />
 
       {showProfileModal && (
         <ProfileForm
+          user={user}
           initialProfile={profile}
+          initialAvatar={activeAvatar}
           mode="edit"
           onSaved={profileSaved}
           onCancel={() => setShowProfileModal(false)}

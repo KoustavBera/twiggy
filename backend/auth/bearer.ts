@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { extractOAuthAvatarUrl } from "../contracts/avatar";
 import {
   createSupabaseRouteClient,
   hasSupabaseAuthCookie,
@@ -11,6 +12,7 @@ const expiryClaim = z.object({ exp: z.number().int().nonnegative() });
 export type VerifiedIdentity = {
   userId: string;
   email: string | null;
+  avatarUrl: string | null;
   token: string;
   authMethod: "bearer" | "cookie";
   applyCookies: <T extends Response>(response: T) => T;
@@ -51,7 +53,12 @@ export async function verifyBearer(request: Request) {
     throw new Error("Auth verification unavailable");
   }
   if (error || !data.user) return null;
-  return { token, userId: data.user.id, email: data.user.email ?? null };
+  return {
+    token,
+    userId: data.user.id,
+    email: data.user.email ?? null,
+    avatarUrl: extractOAuthAvatarUrl(data.user.user_metadata),
+  };
 }
 
 export async function verifyRequestIdentity(
@@ -108,6 +115,7 @@ export async function verifyRequestIdentity(
     identity: {
       userId: data.user.id,
       email: data.user.email ?? null,
+      avatarUrl: extractOAuthAvatarUrl(data.user.user_metadata),
       token: sessionData.session.access_token,
       authMethod: "cookie",
       applyCookies,

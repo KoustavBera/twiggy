@@ -2,18 +2,21 @@
 
 import { Toast } from "./toast";
 import { useState, type FormEvent } from "react";
+import type { AvatarPreference } from "../backend/contracts/avatar";
 import type { OrderingProfile } from "../backend/contracts/profile";
 import { GenieMark } from "./icons";
 
 export type AuthUser = {
   id: string;
   email: string | null;
+  avatarUrl?: string | null;
 };
 
 type SessionPayload = {
   authenticated: boolean;
   user?: AuthUser;
   profile?: OrderingProfile | null;
+  avatar?: AvatarPreference;
 };
 
 function GoogleMark() {
@@ -57,7 +60,11 @@ export function AuthScreen({
   onAuthenticated,
   initialNotice = "",
 }: {
-  onAuthenticated: (user: AuthUser, profile: OrderingProfile | null) => void;
+  onAuthenticated: (
+    user: AuthUser,
+    profile: OrderingProfile | null,
+    avatar?: AvatarPreference,
+  ) => void;
   initialNotice?: string;
 }) {
   const [mode, setMode] = useState<"login" | "signup">("login");
@@ -122,7 +129,7 @@ export function AuthScreen({
       if (!data.authenticated || !data.user) {
         throw new Error("Could not start your session. Please try again.");
       }
-      onAuthenticated(data.user, data.profile ?? null);
+      onAuthenticated(data.user, data.profile ?? null, data.avatar);
     } catch (error) {
       setNotice(
         error instanceof Error ? error.message : "Authentication unavailable.",

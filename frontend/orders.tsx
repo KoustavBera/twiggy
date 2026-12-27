@@ -1,29 +1,36 @@
-import { useEffect, useRef, useState } from "react";
+"use client";
+
+import Link from "next/link";
+import { useEffect, useState } from "react";
 import {
   orderHistorySchema,
   orderTrackingSchema,
   type OrderTracking,
 } from "../backend/contracts/order";
 import { callBrowserCartTool, CartRequestError } from "./cart-mcp";
+import { GenieMark, RefreshIcon } from "./icons";
+import { ThemeToggle } from "./theme-toggle";
 import { Toast } from "./toast";
 
-export function Orders({
-  close,
-  expired,
-}: {
-  close: () => void;
-  expired: () => void;
-}) {
-  const dialog = useRef<HTMLDialogElement>(null);
-  const [orders, setOrders] =
-    useState<ReturnType<typeof orderHistorySchema.parse>["orders"]>();
+type OrderList = ReturnType<typeof orderHistorySchema.parse>["orders"];
+
+function statusTone(status: string) {
+  if (status === "DELIVERED") return "is-delivered";
+  if (status === "CANCELLED") return "is-cancelled";
+  return "is-active";
+}
+
+export function Orders() {
+  const [orders, setOrders] = useState<OrderList>();
   const [tracking, setTracking] = useState<Record<string, OrderTracking>>({});
+  const [signedOut, setSignedOut] = useState(false);
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
   const [reload, setReload] = useState(0);
+
+  const loading = !orders && !error && !signedOut;
+
   useEffect(() => {
-    const node = dialog.current!;
-    node.showModal();
     let active = true;
     void callBrowserCartTool("get_order_history", { limit: 50 })
       .then((result) => {
@@ -31,13 +38,24 @@ export function Orders({
       })
       .catch((e) => {
         if (!active) return;
-        if (e instanceof CartRequestError && e.status === 401) expired();
-        else setError("Couldn’t load orders. Please retry.");
+        if (e instanceof CartRequestError && e.status === 401) {
+          setSignedOut(true);
+        } else {
+          setError("Couldn’t load orders. Please retry.");
+        }
       });
     return () => {
       active = false;
     };
-  }, [expired, reload]);
+  }, [reload]);
+
+  function refreshOrders() {
+    setError("");
+    setOrders(undefined);
+    setSignedOut(false);
+    setReload((n) => n + 1);
+  }
+
   async function track(id: string) {
     setBusy(id);
     setError("");
@@ -47,89 +65,185 @@ export function Orders({
       );
       setTracking((prev) => ({ ...prev, [id]: next }));
     } catch (e) {
-      if (e instanceof CartRequestError && e.status === 401) expired();
-      else setError("Couldn’t refresh tracking. Please retry.");
+      if (e instanceof CartRequestError && e.status === 401) {
+        setSignedOut(true);
+      } else {
+        setError("Couldn’t refresh tracking. Please retry.");
+      }
     } finally {
       setBusy("");
     }
   }
+
   return (
-    <dialog
-      ref={dialog}
-      className="cart-panel orders"
-      aria-labelledby="orders-title"
-      onClose={close}
-    >
-      <div className="cart-panel-head">
-        <h2 id="orders-title">Your orders</h2>
-        <button className="btn-ghost" onClick={close}>
-          Close
-        </button>
-      </div>
-      {error && <Toast message={error} persistent />}
-      {!orders &&
-        (error ? (
-          <button
-            className="btn-ghost"
-            onClick={() => {
-              setError("");
-              setReload((n) => n + 1);
-            }}
+    <main className="orders-page">
+      <header className="orders-topbar">
+        <div className="topbar-left">
+          <Link
+            href="/"
+            className="brand-icon-btn"
+            aria-label="Twiggy Genie home"
+            title="Twiggy Genie"
           >
-            Retry
-          </button>
-        ) : (
-          <p>Loading orders…</p>
-        ))}
-      {orders?.length === 0 && <p>Your first order will appear here.</p>}
-      {orders?.map((o) => {
-        const t = tracking[o.order_id],
-          status = t?.status ?? o.status;
-        const active = status !== "DELIVERED" && status !== "CANCELLED";
-        return (
-          <article key={o.order_id}>
-            <div className="cart-panel-head">
-              <strong>{o.restaurant.name}</strong>
-              <strong>₹{o.total}</strong>
-            </div>
-            <small>
-              {new Date(o.placed_at).toLocaleString("en-IN", {
-                dateStyle: "medium",
-                timeStyle: "short",
-              })}
-            </small>
-            <p>{o.items.map((i) => i.quantity + " × " + i.name).join(", ")}</p>
-            <div className="cart-panel-head">
-              <span role="status">
-                {status.toLowerCase().replaceAll("_", " ")}
-                {active &&
-                  t &&
-                  " · " + Math.ceil(t.remaining_seconds / 60) + " min left"}
-              </span>
-              {active && (
-                <button
-                  className="btn-ghost"
-                  disabled={!!busy}
-                  onClick={() => void track(o.order_id)}
-                >
-                  {busy === o.order_id
-                    ? "Checking…"
-                    : t
-                      ? "Refresh"
-                      : "Track order"}
-                </button>
-              )}
-            </div>
-            {active && t && (
-              <progress
-                aria-label="Delivery progress"
-                max={100}
-                value={t.progress_percent}
-              />
+            <GenieMark size={22} />
+          </Link>
+          <div className="floating-pill-nav">
+            <Link href="/" className="pill-nav-btn orders-back-link">
+              <svg
+                width="15"
+                height="15"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.9"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+              >
+                <line x1="19" y1="12" x2="5" y2="12" />
+                <polyline points="12 19 5 12 12 5" />
+              </svg>
+              <span>Back to Genie</span>
+            </Link>
+          </div>
+        </div>
+
+        <div className="topbar-right">
+          {!signedOut && (
+            <button
+              type="button"
+              className="icon-pill-btn"
+              aria-label="Refresh orders"
+              title="Refresh orders"
+              disabled={loading}
+              onClick={refreshOrders}
+            >
+              <RefreshIcon size={15} />
+            </button>
+          )}
+          <ThemeToggle />
+        </div>
+      </header>
+
+      <div className="orders-content">
+        <div className="orders-head">
+          <div>
+            <h1 id="orders-title">Your orders</h1>
+            {orders && (
+              <p className="orders-subtitle">
+                {orders.length === 0
+                  ? "No orders yet"
+                  : `${orders.length} ${orders.length === 1 ? "order" : "orders"}`}
+              </p>
             )}
-          </article>
-        );
-      })}
-    </dialog>
+          </div>
+        </div>
+
+        {error && <Toast message={error} persistent />}
+
+        {signedOut && (
+          <section className="orders-state-card" aria-live="polite">
+            <p>Sign in to view your orders and track active deliveries.</p>
+            <Link href="/" className="btn-primary orders-link-btn">
+              Go to sign in
+            </Link>
+          </section>
+        )}
+
+        {!signedOut && loading && (
+          <section className="orders-state-card" role="status">
+            <p>Loading orders…</p>
+          </section>
+        )}
+
+        {!signedOut && !orders && error && (
+          <section className="orders-state-card">
+            <p>{error}</p>
+            <button
+              type="button"
+              className="btn-ghost"
+              onClick={refreshOrders}
+            >
+              Retry
+            </button>
+          </section>
+        )}
+
+        {!signedOut && orders?.length === 0 && (
+          <section className="orders-state-card">
+            <p>Your first order will appear here.</p>
+            <Link href="/" className="btn-primary orders-link-btn">
+              Browse with Genie
+            </Link>
+          </section>
+        )}
+
+        {!signedOut && orders && orders.length > 0 && (
+          <div className="orders-list">
+            {orders.map((o) => {
+              const t = tracking[o.order_id];
+              const status = t?.status ?? o.status;
+              const active = status !== "DELIVERED" && status !== "CANCELLED";
+              return (
+                <article className="order-card" key={o.order_id}>
+                  <div className="cart-panel-head">
+                    <strong className="order-restaurant">
+                      {o.restaurant.name}
+                    </strong>
+                    <strong className="order-total">₹{o.total}</strong>
+                  </div>
+                  <time className="order-meta" dateTime={o.placed_at}>
+                    {new Date(o.placed_at).toLocaleString("en-IN", {
+                      dateStyle: "medium",
+                      timeStyle: "short",
+                    })}
+                  </time>
+                  <p className="order-items">
+                    {o.items
+                      .map((i) => i.quantity + " × " + i.name)
+                      .join(", ")}
+                  </p>
+                  <div className="order-card-foot">
+                    <span
+                      className={`order-status ${statusTone(status)}`}
+                      role="status"
+                    >
+                      {status.toLowerCase().replaceAll("_", " ")}
+                      {active &&
+                        t &&
+                        " · " +
+                          Math.ceil(t.remaining_seconds / 60) +
+                          " min left"}
+                    </span>
+                    {active && (
+                      <button
+                        type="button"
+                        className="btn-ghost"
+                        disabled={!!busy}
+                        onClick={() => void track(o.order_id)}
+                      >
+                        {busy === o.order_id
+                          ? "Checking…"
+                          : t
+                            ? "Refresh"
+                            : "Track order"}
+                      </button>
+                    )}
+                  </div>
+                  {active && t && (
+                    <progress
+                      className="order-progress"
+                      aria-label="Delivery progress"
+                      max={100}
+                      value={t.progress_percent}
+                    />
+                  )}
+                </article>
+              );
+            })}
+          </div>
+        )}
+      </div>
+    </main>
   );
 }
