@@ -473,7 +473,11 @@ export async function decideGenieTurn(
     abortSignal: signal,
   }).catch((error: unknown) => {
     if (APICallError.isInstance(error)) {
-      const quota = parseGroqQuota(error.responseHeaders);
+      const quota = parseGroqQuota(
+        error.responseHeaders,
+        new Date(),
+        error.statusCode === 429,
+      );
       if (quota) onQuota?.(quota);
     }
     throw error;

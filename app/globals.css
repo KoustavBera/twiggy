@@ -1628,8 +1628,19 @@ button {
   font-weight: 500;
 }
 
-.retry-btn:hover {
+.retry-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.retry-btn:not(:disabled):hover {
   filter: brightness(1.08);
+}
+
+.composer-cooldown {
+  color: var(--text-muted);
+  font-size: 0.75rem;
+  white-space: nowrap;
 }
 
 /* Bottom Floating Composer Dock */

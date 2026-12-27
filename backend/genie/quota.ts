@@ -15,6 +15,7 @@ export const groqQuotaSchema = z.strictObject({
   limitTokens: z.int().positive().nullable(),
   resetTokens: resetDurationSchema.nullable(),
   updatedAt: z.iso.datetime(),
+  retryAfterSeconds: z.int().nonnegative().optional(),
 });
 
 export type GroqQuota = z.output<typeof groqQuotaSchema>;
@@ -63,7 +64,15 @@ function parseResetHeader(
 export function parseGroqQuota(
   headers: Record<string, string> | undefined,
   now: Date = new Date(),
+  rateLimited = false,
 ): GroqQuota | null {
+  const retryAfter = parseIntHeader(headers, "retry-after", 0);
+  const retryAfterSeconds = rateLimited
+    ? retryAfter !== null &&
+      Number.isSafeInteger(now.getTime() + retryAfter * 1000)
+      ? retryAfter
+      : 30
+    : undefined;
   const remainingRequests = parseIntHeader(
     headers,
     "x-ratelimit-remaining-requests",
@@ -74,10 +83,7 @@ export function parseGroqQuota(
     "x-ratelimit-limit-requests",
     1,
   );
-  const resetRequests = parseResetHeader(
-    headers,
-    "x-ratelimit-reset-requests",
-  );
+  const resetRequests = parseResetHeader(headers, "x-ratelimit-reset-requests");
   const remainingTokens = parseIntHeader(
     headers,
     "x-ratelimit-remaining-tokens",
@@ -87,6 +93,7 @@ export function parseGroqQuota(
   const resetTokens = parseResetHeader(headers, "x-ratelimit-reset-tokens");
 
   if (
+    retryAfterSeconds === undefined &&
     remainingRequests === null &&
     limitRequests === null &&
     remainingTokens === null &&
@@ -103,5 +110,6 @@ export function parseGroqQuota(
     limitTokens,
     resetTokens,
     updatedAt: now.toISOString(),
+    ...(retryAfterSeconds !== undefined && { retryAfterSeconds }),
   };
 }

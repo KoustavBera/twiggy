@@ -158,6 +158,7 @@ function Conversation({
   onPrefillApplied,
   quota,
   onQuota,
+  cooldownSeconds,
   onAddToCart,
 }: {
   conversationId: string;
@@ -169,6 +170,7 @@ function Conversation({
   onPrefillApplied: () => void;
   quota: GroqQuota | null;
   onQuota: (next: GroqQuota) => void;
+  cooldownSeconds: number;
   onAddToCart: (dishId: string) => void;
 }) {
   const [draft, setDraft] = useState("");
@@ -209,6 +211,10 @@ function Conversation({
     });
 
   const busy = status === "submitted" || status === "streaming";
+  const coolingDown = cooldownSeconds > 0;
+  const cooldownLabel = cooldownSeconds >= 60
+    ? `${Math.floor(cooldownSeconds / 60)}m ${cooldownSeconds % 60}s`
+    : `${cooldownSeconds}s`;
   const hasMessages = messages.length > 0;
 
   useEffect(() => {
@@ -280,7 +286,7 @@ function Conversation({
 
   function sendText(rawText: string) {
     const trimmed = rawText.trim();
-    if (!trimmed || busy) return;
+    if (!trimmed || busy || coolingDown) return;
 
     setDraft("");
     stickToBottomRef.current = true;
@@ -337,6 +343,11 @@ function Conversation({
         </span>
 
         <div className="composer-actions">
+          {coolingDown && (
+            <span className="composer-cooldown" id="genie-cooldown">
+              Send in {cooldownLabel}
+            </span>
+          )}
           <QuotaRing quota={quota} />
           {busy ? (
             <button
@@ -352,9 +363,10 @@ function Conversation({
             <button
               type="submit"
               className="send-circle"
-              disabled={!draft.trim()}
+              disabled={!draft.trim() || coolingDown}
+              aria-describedby={coolingDown ? "genie-cooldown" : undefined}
               aria-label="Send message"
-              title="Send"
+              title={coolingDown ? `Send in ${cooldownLabel}` : "Send"}
             >
               <ArrowUpIcon size={17} />
             </button>
@@ -502,11 +514,13 @@ function Conversation({
               <button
                 type="button"
                 className="retry-btn"
-                onClick={() =>
+                disabled={busy || coolingDown}
+                onClick={() => {
+                  if (busy || coolingDown) return;
                   void regenerate({
                     body: { conversationId },
-                  }).catch(() => undefined)
-                }
+                  }).catch(() => undefined);
+                }}
               >
                 <RefreshIcon size={13} />
                 <span>Retry</span>
@@ -589,6 +603,31 @@ export function Genie() {
   }
   const [focusSignal, setFocusSignal] = useState(0);
   const [quota, setQuota] = useState<GroqQuota | null>(null);
+  const [cooldown, setCooldown] = useState<{
+    until: number;
+    seconds: number;
+  } | null>(null);
+  const cooldownUntil = cooldown?.until;
+  useEffect(() => {
+    if (cooldownUntil === undefined) return;
+    const timer = window.setInterval(() => {
+      const seconds = Math.ceil((cooldownUntil - Date.now()) / 1000);
+      setCooldown((current) => {
+        if (current?.until !== cooldownUntil) return current;
+        return seconds > 0 ? { until: cooldownUntil, seconds } : null;
+      });
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [cooldownUntil]);
+
+  function receiveQuota(next: GroqQuota) {
+    setQuota(next);
+    const seconds = next.retryAfterSeconds;
+    if (seconds !== undefined && seconds > 0) {
+      const until = Date.now() + seconds * 1000;
+      setCooldown({ seconds, until });
+    }
+  }
   const [prefillRequest, setPrefillRequest] = useState<{
     text: string;
     seq: number;
@@ -1248,7 +1287,8 @@ export function Genie() {
           prefillRequest={prefillRequest}
           onPrefillApplied={clearPrefill}
           quota={quota}
-          onQuota={setQuota}
+          onQuota={receiveQuota}
+          cooldownSeconds={cooldown?.seconds ?? 0}
           onAddToCart={cartPanel.add}
         />
       </div>
