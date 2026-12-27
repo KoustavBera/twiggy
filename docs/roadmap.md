@@ -162,20 +162,51 @@ Each checkbox is a small deliverable with an observable check. Complete gates 1�
 
 ## Gate 4 · Improve outcomes and polish Genie (M2–M6)
 
-- [ ] **4.1** Replay the Gate 2 SQL and untuned hybrid configurations on the complete Gate 3 implementation. Capture both on the release cases with identical safety rules before tuning.
-- [ ] **4.2** Measure compact ranked dish matches against the ordinary search-plus-menu flow. Isolate response format changes from retrieval changes. Preserve restaurant discovery and full menu access.
-- [ ] **4.2a** Label exact, filter-only, semantic and mixed cases. Tune routing on development cases and verify zero embedding calls for exact and filter-only requests.
-- [ ] **4.2b** Compare trusted dish fields and vector candidate counts against the untuned index. Report top-three hit rate, indexing cost and lookup latency.
-- [ ] **4.2c** Tune cache retention against cold and warm latency, hit rate and cost. Replay different profiles to verify isolation.
-- [ ] **4.2d** Tune keyword and vector fusion weights on development cases. Evaluate held-out relevance with stable ties, unchanged explicit item requirements and identical safety filters.
-- [ ] **4.2e** Tune timeout and fallback behavior under slow or unavailable vector retrieval. Report fallback rate, task success and p95 latency. Reject any safety regression.
-- [ ] **4.2f** Test same-restaurant substitutions through get_menu. Verify shared ranking, zero new query embeddings for stored reference vectors, attribute fallback and no cart changes. Compare token usage and redundant menu calls against full browsing.
-- [ ] **4.2g** Replay mixed menus with the configured model and a weaker comparison model in isolated evaluation runs. Count unsafe recommendations separately from rejected writes. If flags fail, apply the compatible safer default from ADR 002 and rerun.
-- [ ] **4.3** Add explanations backed by price, ETA, spice and allergen records. Verify each explanation against returned facts. Include a case with fewer than three eligible dishes.
-- [ ] **4.4** Test alternatives for unavailable, incompatible and over-budget items. Verify each candidate independently and label any required changes separately from eligible matches. Test a case requiring both a higher budget and a later ETA. When no safe match exists, preserve the cart and ask about one flexible preference.
-- [ ] **4.5** Test contextual and standalone “make it two,” less-spicy swaps, changing constraints, rejection, renewed approval and interrupted requests. Check the assistant never claims success after a tool error.
-- [ ] **4.6** Check desktop and mobile streaming, expandable tool activity, live cart, preview and keyboard-accessible approval. Verify secrets and raw confirmation IDs stay out of visible traces and logs.
-- [ ] **4.7** Compare each improvement against the baseline below. Save one actual failure, its diagnosis, fix and passing replay.
+Use three phases. The coding agent handles code, scripts and reports. The user handles browser and Inspector clicks. At each handoff report what passed, blockers and the next action. Flag expensive runs or blockers before retrying.
+
+### Phase 1 · Baseline and priorities
+
+Run one paired SQL and untuned hybrid replay through local `/mcp` with the existing runner. Save both reports, identify the biggest measured issue and agree on the first fix. No Groq or browser work.
+
+<details>
+<summary>Scope and original check IDs</summary>
+
+- **4.1** Replay the Gate 2 SQL and untuned hybrid configurations on the complete Gate 3 implementation. Capture both on the release cases with identical safety rules before tuning.
+
+</details>
+
+### Phase 2 · Retrieval and recommendations
+
+Code the highest-impact fixes first. Reuse the baseline and run focused scripts for each change. Keep only measured improvements. Record deferred experiments explicitly.
+
+<details>
+<summary>Scope and original check IDs</summary>
+
+- **4.2** Measure compact ranked dish matches against the ordinary search-plus-menu flow. Isolate response format changes from retrieval changes. Preserve restaurant discovery and full menu access.
+- **4.2a** Label exact, filter-only, semantic and mixed cases. Tune routing on development cases and verify zero embedding calls for exact and filter-only requests.
+- **4.2b** Compare trusted dish fields and vector candidate counts against the untuned index. Report top-three hit rate, indexing cost and lookup latency.
+- **4.2c** Tune cache retention against cold and warm latency, hit rate and cost. Replay different profiles to verify isolation.
+- **4.2d** Tune keyword and vector fusion weights on development cases. Evaluate held-out relevance with stable ties, unchanged explicit item requirements and identical safety filters.
+- **4.2e** Tune timeout and fallback behavior under slow or unavailable vector retrieval. Report fallback rate, task success and p95 latency. Reject any safety regression.
+- **4.2f** Test same-restaurant substitutions through get_menu. Verify shared ranking, zero new query embeddings for stored reference vectors, attribute fallback and no cart changes. Compare token usage and redundant menu calls against full browsing.
+- **4.3** Add explanations backed by price, ETA, spice and allergen records. Verify each explanation against returned facts. Include a case with fewer than three eligible dishes.
+- **4.4** Test alternatives for unavailable, incompatible and over-budget items. Verify each candidate independently and label any required changes separately from eligible matches. Test a case requiring both a higher budget and a later ETA. When no safe match exists, preserve the cart and ask about one flexible preference.
+
+</details>
+
+### Phase 3 · Genie and final comparison
+
+Run scripted regressions and one final paired comparison. Batch live model checks separately with user approval. Give the user one short desktop and mobile checklist with exact prompts and expected results. Record manual evidence separately from script results.
+
+<details>
+<summary>Scope and original check IDs</summary>
+
+- **4.2g** Replay mixed menus with the configured model and a weaker comparison model in isolated evaluation runs. Count unsafe recommendations separately from rejected writes. If flags fail, apply the compatible safer default from ADR 002 and rerun.
+- **4.5** Test contextual and standalone “make it two,” less-spicy swaps, changing constraints, rejection, renewed approval and interrupted requests. Check the assistant never claims success after a tool error.
+- **4.6** Check desktop and mobile streaming, expandable tool activity, live cart, preview and keyboard-accessible approval. Verify secrets and raw confirmation IDs stay out of visible traces and logs.
+- **4.7** Compare each improvement against the baseline below. Save one actual failure, its diagnosis, fix and passing replay.
+
+</details>
 
 **Pass when** the same core capabilities work through MCP and Genie, all mandatory conversational scenarios pass and every retained optimization has evidence.
 

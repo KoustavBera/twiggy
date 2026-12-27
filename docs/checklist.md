@@ -120,7 +120,8 @@ Reproduce on a local build in SQL retrieval and normal delivery mode with `node 
 - [x] **3.8–3.8a · Manual Genie checks** User verified cart read and same-account cross-tab refresh from ₹343 to ₹686, reported completing new chat and reload, and showed a ₹686 receipt with tracking status `PLACED`.
 - [ ] **3.8–3.8a · Remaining evidence** Verify a same-user edit from an independent bearer MCP client and capture the request trace showing that Genie uses the successful edit response without a follow-up read.
 
-## Gate 4 · Retrieval optimization
+## Gate 4 · Retrieval and Genie in three phases
 
-- [ ] **4.1–4.2e** Replay both modes after Gate 3. Tune routing, indexing, cache, fusion and fallback separately using the [benchmark protocol](roadmap.md#benchmark-protocol).
-- [ ] **4.2f–4.7** Verify substitutions, explanations, recovery and Genie interactions. Record held-out gains, regressions and a fixed failure with zero safety violations.
+- [ ] **Phase 1 · Baseline (4.1)** Save paired local MCP SQL and hybrid reports, compare safety, success, calls, latency and cost, then prioritize the biggest gap.
+- [ ] **Phase 2 · Code and focused checks (4.2–4.2f, 4.3–4.4)** Improve ranking, substitutions, explanations and alternatives. Measure changes separately against the [baseline](roadmap.md#benchmark-protocol). Record any deferred experiments.
+- [ ] **Phase 3 · Genie and final evidence (4.2g, 4.5–4.7)** Run regressions and held-out comparison, document a failure and passing fix, and verify zero safety violations. Record live model results and user-run browser checks separately. Keep unverified requirements open.
