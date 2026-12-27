@@ -1,16 +1,19 @@
 import { sql } from "drizzle-orm";
 import { openDatabase } from "../db/client";
-import { openGenieCheckpointer } from "./checkpoints";
+import { appendTurn } from "./history";
+import { genieThreadId, openGenieCheckpointer } from "./checkpoints";
 import { createGenieTurn } from "./graph";
 
 let run: ReturnType<typeof createGenieTurn> | undefined;
 
 export async function runGenieThread(
-  threadId: string,
+  userId: string,
+  conversationId: string,
   ...[messages, dependencies, signal]: Parameters<
     ReturnType<typeof createGenieTurn>
   >
 ) {
+  const threadId = genieThreadId(userId, conversationId);
   run ??= createGenieTurn(openGenieCheckpointer(process.env.DATABASE_URL));
   const execute = run;
   const { db, close } = openDatabase(process.env.DATABASE_URL);
@@ -23,7 +26,11 @@ export async function runGenieThread(
       if (!lock?.acquired)
         throw new Error("This chat already has an active request");
       signal.throwIfAborted();
-      return execute(messages, dependencies, signal, threadId);
+      const turn = await execute(messages, dependencies, signal, threadId);
+      const question = messages.at(-1)?.content;
+      if (typeof question !== "string") throw new Error("Missing user text");
+      await appendTurn(tx, userId, conversationId, question, turn.text);
+      return turn;
     });
   } finally {
     await close();

@@ -1,57 +1,50 @@
-import type { UIMessage } from "ai";
 import { z } from "zod";
 
-const thread = z.object({
+const chat = z.object({
   id: z.uuid(),
-  updatedAt: z.number(),
   title: z.string(),
+  updatedAt: z.number(),
+});
+const transcript = z.object({
   messages: z.array(
     z.object({
-      id: z.string(),
+      id: z.uuid(),
       role: z.enum(["user", "assistant"]),
       parts: z.array(z.object({ type: z.literal("text"), text: z.string() })),
     }),
   ),
 });
-export const chatPrefix = (owner: string) => "twiggy:chat:" + owner + ":";
-export function saveThread(
-  storage: Storage,
-  owner: string,
-  id: string,
-  messages: UIMessage[],
-) {
-  const text = messages.flatMap(({ role, id, parts }) => {
-    const body = parts
-      .flatMap((p) => (p.type === "text" ? [p.text] : []))
-      .join("\n")
-      .trim();
-    return role === "system" || !body
-      ? []
-      : [{ role, id, parts: [{ type: "text", text: body }] }];
-  });
-  const title = text.find((m) => m.role === "user")?.parts[0].text;
-  if (!title) return;
-  storage.setItem(
-    chatPrefix(owner) + id,
-    JSON.stringify({
-      id,
-      updatedAt: Date.now(),
-      title: title.length > 42 ? title.slice(0, 42).trim() + "…" : title,
-      messages: text,
-    }),
+export type ChatSession = z.infer<typeof chat>;
+
+async function request(id?: string, method = "GET", title?: string) {
+  const response = await fetch(
+    "/api/conversations" + (id ? "?id=" + encodeURIComponent(id) : ""),
+    {
+      method,
+      cache: "no-store",
+      credentials: "same-origin",
+      ...(title !== undefined
+        ? {
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ title }),
+          }
+        : {}),
+    },
   );
+  if (!response.ok)
+    throw new Error(
+      response.status === 401
+        ? "Sign in again to access chats."
+        : "Chat unavailable. Please try again.",
+    );
+  return response.json();
 }
-export function readThreads(storage: Storage, owner: string) {
-  const prefix = chatPrefix(owner);
-  return Object.keys(storage)
-    .filter((k) => k.startsWith(prefix))
-    .flatMap((k) => {
-      try {
-        const item = thread.parse(JSON.parse(storage.getItem(k) ?? "null"));
-        return prefix + item.id === k ? [item] : [];
-      } catch {
-        return [];
-      }
-    })
-    .sort((a, b) => b.updatedAt - a.updatedAt);
+export async function recentChats() {
+  return z.object({ chats: z.array(chat) }).parse(await request()).chats;
+}
+export async function readChat(id: string) {
+  return transcript.parse(await request(id)).messages;
+}
+export async function editChat(id: string, title?: string) {
+  await request(id, title === undefined ? "DELETE" : "PATCH", title);
 }

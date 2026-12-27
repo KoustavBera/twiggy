@@ -8,7 +8,6 @@ import {
   toGenieMessages,
 } from "../../../backend/genie/chat-input";
 import { decideGenieTurn } from "../../../backend/genie/graph";
-import { genieThreadId } from "../../../backend/genie/checkpoints";
 import { openGenieMemory } from "../../../backend/genie/memory";
 import type { GroqQuota } from "../../../backend/genie/quota";
 import { runGenieThread } from "../../../backend/genie/thread-runner";
@@ -83,7 +82,6 @@ export async function POST(request: Request) {
     );
     const genieMemory = openGenieMemory(process.env.MEM0_API_KEY);
     const messages = toGenieMessages(input.data.messages).slice(-1);
-    const threadId = genieThreadId(identity.userId, input.data.conversationId);
     const stream = createUIMessageStream({
       async execute({ writer }) {
         const toolCallId = crypto.randomUUID();
@@ -95,7 +93,8 @@ export async function POST(request: Request) {
         let finishReason: "stop" | "error" = "stop";
         try {
           const turn = await runGenieThread(
-            threadId,
+            identity.userId,
+            input.data.conversationId,
             messages,
             {
               decide: (latest, abortSignal, thread) =>

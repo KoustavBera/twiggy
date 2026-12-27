@@ -2434,3 +2434,30 @@ button {
     animation: none;
   }
 }
+.history-row {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.history-row .sidebar-chat-item {
+  min-width: 0;
+  flex: 1;
+}
+.history-action {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 30px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-secondary);
+}
+.history-action:hover,
+.history-action:focus-visible {
+  background: var(--surface-hover);
+  color: var(--text);
+}
+.history-action:last-child:hover {
+  color: var(--danger);
+}

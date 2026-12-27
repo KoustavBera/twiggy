@@ -40,7 +40,12 @@ import {
 import { MarkdownText } from "./markdown";
 import { DIET_OPTIONS, ProfileForm } from "./profile-modal";
 import { QuotaRing } from "./quota-ring";
-import { chatPrefix, readThreads, saveThread } from "./chat-history";
+import {
+  type ChatSession,
+  recentChats,
+  readChat,
+  editChat,
+} from "./chat-history";
 import { Orders } from "./orders";
 import { Toast } from "./toast";
 import { ThemeToggle } from "./theme-toggle";
@@ -84,12 +89,6 @@ const PROMPT_TEMPLATES: Array<{ label: string; prompt: string }> = [
   },
 ];
 
-type ChatSession = {
-  id: string;
-  title: string;
-  updatedAt: number;
-};
-
 function dietLabel(diet: OrderingProfile["diet"]) {
   return DIET_OPTIONS.find((item) => item.value === diet)?.label ?? diet;
 }
@@ -131,7 +130,6 @@ function CopyButton({ text }: { text: string }) {
 function Conversation({
   conversationId,
   initialMessages,
-  onPersist,
   onComplete,
   focusSignal,
   prefillRequest,
@@ -142,8 +140,7 @@ function Conversation({
 }: {
   conversationId: string;
   initialMessages: UIMessage[];
-  onComplete: (messages: UIMessage[]) => void;
-  onPersist: (id: string, messages: UIMessage[]) => void;
+  onComplete: () => void;
   focusSignal: number;
   prefillRequest: { text: string; seq: number } | null;
   onPrefillApplied: () => void;
@@ -162,7 +159,7 @@ function Conversation({
       id: conversationId,
       messages: initialMessages,
       transport,
-      onFinish: ({ messages }) => onComplete(messages),
+      onFinish: () => onComplete(),
       onData(part) {
         if (part.type === "data-quota") {
           const parsed = groqQuotaSchema.safeParse(part.data);
@@ -173,12 +170,6 @@ function Conversation({
 
   const busy = status === "submitted" || status === "streaming";
   const hasMessages = messages.length > 0;
-
-  useEffect(() => {
-    if (messages.length > 0) {
-      onPersist(conversationId, messages);
-    }
-  }, [conversationId, messages, onPersist]);
 
   useEffect(() => {
     const el = textareaRef.current;
@@ -516,9 +507,14 @@ export function Genie() {
   const [searchQuery, setSearchQuery] = useState("");
   const [conversationId, setConversationId] = useState("");
   const [sessions, setSessions] = useState<ChatSession[]>([]);
-  const [messageStore, setMessageStore] = useState<Record<string, UIMessage[]>>(
-    {},
-  );
+  const [activeMessages, setActiveMessages] = useState<UIMessage[]>([]);
+  const [historyVersion, setHistoryVersion] = useState(0);
+  const selection = useRef(0);
+  const historyChannel = useRef<BroadcastChannel | null>(null);
+  function historyChanged() {
+    setHistoryVersion((n) => n + 1);
+    historyChannel.current?.postMessage("refresh");
+  }
   const [focusSignal, setFocusSignal] = useState(0);
   const [quota, setQuota] = useState<GroqQuota | null>(null);
   const [prefillRequest, setPrefillRequest] = useState<{
@@ -530,28 +526,18 @@ export function Genie() {
   useEffect(() => {
     if (!owner) return;
     let active = true;
-    function restore() {
-      if (!owner) return;
+    let sequence = 0;
+    async function restore() {
+      const request = ++sequence;
       try {
-        const chats = readThreads(localStorage, owner);
-        const saved = new Map(chats.map((chat) => [chat.id, chat]));
-        setSessions((prev) => [
-          ...chats.map(({ id, title, updatedAt }) => ({
-            id,
-            title,
-            updatedAt,
-          })),
-          ...prev.filter((c) => !saved.has(c.id)),
-        ]);
-        setMessageStore((prev) => ({
-          ...prev,
-          ...Object.fromEntries(chats.map((c) => [c.id, c.messages])),
-        }));
+        const chats = await recentChats();
+        if (active && request === sequence) setSessions(chats);
       } catch {
-        setFeedback({
-          message: "Chat history unavailable in this browser",
-          time: Date.now(),
-        });
+        if (active && request === sequence)
+          setFeedback({
+            message: "Couldn’t load chats. Try refreshing.",
+            time: Date.now(),
+          });
       }
     }
     function sync(event: StorageEvent) {
@@ -570,16 +556,25 @@ export function Genie() {
               time: Date.now(),
             }),
           );
-      } else if (owner && event.key?.startsWith(chatPrefix(owner))) restore();
+      }
     }
-    const timer = setTimeout(restore, 0);
+    const channel =
+      typeof BroadcastChannel === "function"
+        ? new BroadcastChannel("twiggy-history-" + owner)
+        : null;
+    historyChannel.current = channel;
+    if (channel) channel.onmessage = restore;
+    window.addEventListener("focus", restore);
+    void restore();
     window.addEventListener("storage", sync);
     return () => {
       active = false;
-      clearTimeout(timer);
+      channel?.close();
+      historyChannel.current = null;
+      window.removeEventListener("focus", restore);
       window.removeEventListener("storage", sync);
     };
-  }, [owner]);
+  }, [owner, historyVersion]);
   function notifyTabs() {
     try {
       localStorage.setItem("twiggy:session-change", crypto.randomUUID());
@@ -604,7 +599,8 @@ export function Genie() {
       setProfile(null);
       setConversationId("");
       setSessions([]);
-      setMessageStore({});
+      selection.current++;
+      setActiveMessages([]);
       setSidebarOpen(false);
       setShowProfileModal(false);
       setSearchOpen(false);
@@ -688,6 +684,8 @@ export function Genie() {
 
   const startNewChat = useCallback(() => {
     const id = crypto.randomUUID();
+    selection.current++;
+    setActiveMessages([]);
     setConversationId(id);
     setSearchOpen(false);
     setSearchQuery("");
@@ -698,27 +696,59 @@ export function Genie() {
     setPrefillRequest(null);
   }, []);
 
-  const persistMessages = useCallback((id: string, msgs: UIMessage[]) => {
-    if (msgs.length === 0) return;
-    setMessageStore((prev) => {
-      if (prev[id] === msgs) return prev;
-      return { ...prev, [id]: msgs };
-    });
-    const firstUser = msgs.find((msg) => msg.role === "user");
-    const rawTitle = firstUser ? getMessageText(firstUser) : "New chat";
-    const title =
-      rawTitle.length > 42 ? `${rawTitle.slice(0, 42).trim()}…` : rawTitle;
-    setSessions((prev) => {
-      const existing = prev.find((item) => item.id === id);
-      if (existing && existing.title === title) return prev;
-      const nextItem: ChatSession = {
-        id,
-        title: title || "New chat",
-        updatedAt: Date.now(),
-      };
-      return [nextItem, ...prev.filter((item) => item.id !== id)];
-    });
-  }, []);
+  async function selectChat(id: string) {
+    const version = ++selection.current;
+    setSearchOpen(false);
+    if (window.innerWidth < 860) setSidebarOpen(false);
+    try {
+      const messages = await readChat(id);
+      if (version !== selection.current) return;
+      setActiveMessages(messages);
+      setConversationId(id);
+      setChatVersion((n) => n + 1);
+    } catch {
+      if (version === selection.current)
+        setFeedback({ message: "Couldn’t open this chat.", time: version });
+    }
+  }
+  const [chatVersion, setChatVersion] = useState(0);
+  async function changeChat(item: ChatSession, remove: boolean) {
+    let title: string | undefined;
+    if (remove) {
+      if (
+        !window.confirm(
+          "Delete “" +
+            item.title +
+            "” and all its messages? This cannot be undone.",
+        )
+      )
+        return;
+    } else {
+      title = window.prompt("Rename chat", item.title)?.trim();
+      if (!title || title === item.title) return;
+      if (title.length > 100) {
+        setFeedback({
+          message: "Use a title of up to 100 characters.",
+          time: Date.now(),
+        });
+        return;
+      }
+    }
+    try {
+      await editChat(item.id, title);
+      if (remove && item.id === conversationId) startNewChat();
+      historyChanged();
+      setFeedback({
+        message: remove ? "Chat deleted" : "Chat renamed",
+        time: Date.now(),
+      });
+    } catch {
+      setFeedback({
+        message: "Couldn’t update the chat. Try again.",
+        time: Date.now(),
+      });
+    }
+  }
 
   function handleAuthenticated(
     signedInUser: AuthUser,
@@ -730,7 +760,8 @@ export function Genie() {
     setProfile(loadedProfile);
     setConversationId(id);
     setSessions([]);
-    setMessageStore({});
+    selection.current++;
+    setActiveMessages([]);
     setSidebarOpen(false);
     setShowProfileModal(false);
     setAuthNotice("");
@@ -837,7 +868,6 @@ export function Genie() {
     );
   }
 
-  const activeMessages = messageStore[conversationId] ?? [];
   const activeSession = sessions.find((item) => item.id === conversationId);
 
   return (
@@ -890,18 +920,35 @@ export function Genie() {
             </p>
           ) : (
             sessions.map((item) => (
-              <button
-                key={item.id}
-                type="button"
-                className={`sidebar-chat-item${item.id === conversationId ? " is-active" : ""}`}
-                onClick={() => {
-                  setConversationId(item.id);
-                  if (window.innerWidth < 860) setSidebarOpen(false);
-                }}
-              >
-                <MessageIcon size={13} />
-                <span>{item.title}</span>
-              </button>
+              <div className="history-row" key={item.id}>
+                <button
+                  type="button"
+                  className={`sidebar-chat-item${item.id === conversationId ? " is-active" : ""}`}
+                  onClick={() => {
+                    void selectChat(item.id);
+                    if (window.innerWidth < 860) setSidebarOpen(false);
+                  }}
+                >
+                  <MessageIcon size={13} />
+                  <span>{item.title}</span>
+                </button>
+                <button
+                  className="history-action"
+                  title="Rename chat"
+                  aria-label={"Rename " + item.title}
+                  onClick={() => void changeChat(item, false)}
+                >
+                  ✎
+                </button>
+                <button
+                  className="history-action"
+                  title="Delete chat"
+                  aria-label={"Delete " + item.title}
+                  onClick={() => void changeChat(item, true)}
+                >
+                  <CloseIcon size={14} />
+                </button>
+              </div>
             ))
           )}
         </div>
@@ -1053,21 +1100,10 @@ export function Genie() {
         </header>
 
         <Conversation
-          key={conversationId}
+          key={conversationId + ":" + chatVersion}
           conversationId={conversationId}
           initialMessages={activeMessages}
-          onPersist={persistMessages}
-          onComplete={(messages) => {
-            if (!owner) return;
-            try {
-              saveThread(localStorage, owner, conversationId, messages);
-            } catch {
-              setFeedback({
-                message: "Couldn’t save this chat in your browser",
-                time: Date.now(),
-              });
-            }
-          }}
+          onComplete={historyChanged}
           focusSignal={focusSignal}
           prefillRequest={prefillRequest}
           onPrefillApplied={clearPrefill}
@@ -1117,7 +1153,7 @@ export function Genie() {
                 onKeyDown={(event) => {
                   if (event.key === "Enter" && filteredSessions.length > 0) {
                     const first = filteredSessions[0];
-                    setConversationId(first.id);
+                    void selectChat(first.id);
                     setSearchOpen(false);
                     setSearchQuery("");
                   }
@@ -1147,14 +1183,14 @@ export function Genie() {
 
               {filteredSessions.length > 0 && (
                 <>
-                  <p className="palette-group-label">Session chats</p>
+                  <p className="palette-group-label">Recent chats</p>
                   {filteredSessions.map((item) => (
                     <button
                       key={item.id}
                       type="button"
                       className="palette-item"
                       onClick={() => {
-                        setConversationId(item.id);
+                        void selectChat(item.id);
                         setSearchOpen(false);
                         setSearchQuery("");
                       }}

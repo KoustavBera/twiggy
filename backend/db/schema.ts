@@ -1,5 +1,6 @@
 import {
-  bigserial, foreignKey,
+  bigserial,
+  foreignKey,
   boolean,
   doublePrecision,
   index,
@@ -149,16 +150,47 @@ export const dishEmbeddings = privateSchema.table(
   (table) => [primaryKey({ columns: [table.dish_id, table.model_version] })],
 );
 
-export const conversations=privateSchema.table("conversations",{
- userId:uuid("user_id").notNull(), id:uuid("id").notNull(),title:text("title").notNull(),
- createdAt:timestamp("created_at",{withTimezone:true}).defaultNow().notNull(),
- updatedAt:timestamp("updated_at",{withTimezone:true}).defaultNow().notNull(),
-},t=>[primaryKey({columns:[t.userId,t.id]}),index("conversations_recent").on(t.userId,t.updatedAt.desc())]).enableRLS();
+export const conversations = privateSchema
+  .table(
+    "conversations",
+    {
+      userId: uuid("user_id").notNull(),
+      id: uuid("id").notNull(),
+      title: text("title").notNull(),
+      createdAt: timestamp("created_at", { withTimezone: true })
+        .defaultNow()
+        .notNull(),
+      updatedAt: timestamp("updated_at", { withTimezone: true })
+        .defaultNow()
+        .notNull(),
+    },
+    (t) => [
+      primaryKey({ columns: [t.userId, t.id] }),
+      index("conversations_recent").on(t.userId, t.updatedAt.desc()),
+    ],
+  )
+  .enableRLS();
 
-export const chatMessages=privateSchema.table("messages",{
- id:uuid("id").defaultRandom().primaryKey(),
- userId:uuid("user_id").notNull(),conversationId:uuid("conversation_id").notNull(),
- position:bigserial("position",{mode:"bigint"}).notNull(),
- role:text("role",{enum:["user","assistant"]}).notNull(),content:text("content").notNull(),
- createdAt:timestamp("created_at",{withTimezone:true}).defaultNow().notNull(),
-},t=>[foreignKey({columns:[t.userId,t.conversationId],foreignColumns:[conversations.userId,conversations.id]}).onDelete("cascade"),index("messages_thread").on(t.userId,t.conversationId,t.position)]).enableRLS();
+export const chatMessages = privateSchema
+  .table(
+    "messages",
+    {
+      id: uuid("id").defaultRandom().primaryKey(),
+      userId: uuid("user_id").notNull(),
+      conversationId: uuid("conversation_id").notNull(),
+      position: bigserial("position", { mode: "bigint" }).notNull(),
+      role: text("role", { enum: ["user", "assistant"] }).notNull(),
+      content: text("content").notNull(),
+      createdAt: timestamp("created_at", { withTimezone: true })
+        .defaultNow()
+        .notNull(),
+    },
+    (t) => [
+      foreignKey({
+        columns: [t.userId, t.conversationId],
+        foreignColumns: [conversations.userId, conversations.id],
+      }).onDelete("cascade"),
+      index("messages_thread").on(t.userId, t.conversationId, t.position),
+    ],
+  )
+  .enableRLS();

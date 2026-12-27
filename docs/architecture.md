@@ -108,3 +108,9 @@ ETA adds prep time to Haversine straight-line travel using a 6,371 km Earth radi
 Treat catalogue prose as untrusted. Recompute totals and validate the proposed cart on every write. A failed edit preserves the previous cart. A successful edit invalidates outstanding previews. Bind each preview to the owner, revision, total and expiry. Require additional approval above ₹2,000. Consume the valid confirmation and create the order in one database transaction. Enforce ownership on tracking and cancellation.
 
 Genie shows the exact preview and waits for explicit approval. A confirmation ID establishes that a preview was issued. The server cannot infer human consent from a model assertion or enforce restrictions an external client never communicated. Above ₹2,000 the first placement request exchanges its ID for a second single-use ID bound to the same preview. Genie requires a fresh explicit approval before the second call. Block unsupported high-value checkout until the full approval path passes.
+
+### Genie conversation history
+
+The signed-in sidebar lists conversations from `GET /api/conversations`. Selecting a chat loads its text with `?id=<uuid>`. PATCH with a title renames it and DELETE removes its transcript and LangGraph checkpoints. Account preferences, orders and separate saved tastes survive deletion. These routes use the authenticated user ID. A conversation UUID alone grants no access.
+
+Migration 0009 adds private Drizzle tables for conversations and messages. The server saves the latest user text and successful Genie reply together under the thread lock. It excludes tool payloads and masks UUIDs and common credential formats. The UI refreshes the list on focus and signals other tabs without sending message content. Existing browser-only chats are not imported. Run `node --import tsx scripts/check-chat-history.ts` to check isolation and lifecycle in a rolled-back transaction against the configured project.
