@@ -39,3 +39,27 @@ Genie now exposes all 10 MCP tools (`search_restaurants`, `get_menu`, `view_cart
 - **Post-polish live Vercel Production check (27 December 2026):** Verified `"Make it two"` right after `add_to_cart` resolved via `Viewed cart · ₹124` → `Updated cart · ₹248` with no extra clarifying question, and verified the full **>₹2,000 double-approval** flow (`17 × Peanut Chikki (Special)`, `₹2,108`): `Previewed order · ₹2108` (no confirmation ID leaked) → `"yes"` → `Second approval needed` → `"yes"` → `Placed order · ₹2108` (cart cleared).
 - **MCP Inspector v2.20.0 live check (27 December 2026):** Verified all 10 tools and the full >₹2,000 two-stage exchange on `https://twiggy-iota-nine.vercel.app/mcp` (`10 × D2107 Rava Upma`, ₹2,720): Stage 1 returned `additional_confirmation_required` with a distinct second ID (`get_order_history` = 0), Stage 2 returned `PLACED`, and replaying the first ID returned `isError: true`. Paced `evals/runner.py --mode e2e` remains open.
 - **Schema hardening (27 December 2026):** Split `catalogue_query` into `dish_query` + `restaurant_name` on `search_restaurants` (and `dish_query` on `get_menu` / `find_substitute`), renamed Genie's per-serving cap to `max_dish_price_inr` vs `add_to_cart.constraints.max_order_total_inr`, unified `find_substitute` onto the grounded `heat`/`preference` wrapper (closing the grounding bypass), made `get_menu` input nullable with top-level `restaurant_id`, removed unused `limit` from `search_restaurants` decisions, constrained `cuisine` to the 8 catalogue values, added non-empty `heat.bounds` and cross-field rules on `update_cart` and `save_preference`, enriched `ThreadState.displayed` / `activeRestaurant`, and added `recentOrders` with private 1-based `order_position` resolution for `track_order` / `cancel_order` without exposing raw order UUIDs. Updated `prompts/genie-v5.ts`.
+
+## Follow-up · Rate limits and approval recovery
+
+On 27 December 2026, Vercel logs for production commit `2821820` recorded two `POST /api/chat` failures at 22:19 IST. Groq returned HTTP 429 during interpretation, before any MCP tool ran. Genie now reports rate limits explicitly and logs error classes, HTTP status and allowlisted validation paths. It accepts omitted unused decision fields while keeping an explicit per-serving price decision and the existing validation rules. A failed interpretation or interruption before a write preserves pending approval for a later explicit reply in the same conversation.
+
+Commit `d5c7a7f` uses Groq's `Retry-After` value on a 429 and falls back to 30 seconds when it is missing or invalid. The composer shows the countdown and blocks Send, Enter submission and Retry until it expires. The user chooses when to retry after the countdown. The app sends no automatic probe or replay.
+
+### Local browser replay · 27 December 2026
+
+The user ran Genie at `localhost:3000` with a Bengaluru city-only profile and a ₹500 default budget.
+
+| Check | Observed result |
+| --- | --- |
+| Standalone “Make it two” | Genie asked which dish or option the user meant. |
+| “Show me Mysore Masala Dosa from Chaat Hub 1” | Genie returned three matching variants at ₹343 each. |
+| Add and approve a budget increase | The add prompted for approval. “Yes” updated the cart to three servings at ₹1,029. |
+| Decline a checkout preview | “No cancel it” declined the ₹1,029 preview. The cart was available for the next edit. |
+| “Make it 7” and approve | Genie asked for budget approval. “Yes” updated the cart to seven servings at ₹2,401. |
+| Preview and place the ₹2,401 order | The first “yes” prompted for a second approval. The second “yes” placed the order with a 35-minute ETA. |
+| Track and cancel | Tracking showed `PLACED` and cancellation available. Genie asked for confirmation, then cancelled the order after “yes.” The newest order on `/orders` showed **Cancelled** at ₹2,401. |
+
+Offline tests covered Groq 429 metadata and the cooldown fallback. A separate regression against disposable PostgreSQL 16 verified that `PostgresSaver` retains the pending approval across connections and a failed decision. `make ci` and `make build` passed for the cooldown changes.
+
+The production cooldown build showed its countdown on a 429 at 22:43 IST. The follow-up UI keeps Send inactive during that same retry window, preserves the draft and keeps the rate-limit message visible. Retry returns when sending is available again. Approval recovery after a live 429, the simplified production UI and the paced M6 evaluation remain open. See the [release checklist](../roadmap.md#gate-5--release-and-judging-evidence-m1m6-engineering).

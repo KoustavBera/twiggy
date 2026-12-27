@@ -60,6 +60,7 @@ import {
 } from "./icons";
 import { MarkdownText } from "./markdown";
 import { DIET_OPTIONS, ProfileForm } from "./profile-modal";
+import { scheduleCooldownEnd } from "./chat-cooldown";
 import { QuotaRing } from "./quota-ring";
 import {
   type ChatSession,
@@ -158,7 +159,7 @@ function Conversation({
   onPrefillApplied,
   quota,
   onQuota,
-  cooldownSeconds,
+  coolingDown,
   onAddToCart,
 }: {
   conversationId: string;
@@ -170,7 +171,7 @@ function Conversation({
   onPrefillApplied: () => void;
   quota: GroqQuota | null;
   onQuota: (next: GroqQuota) => void;
-  cooldownSeconds: number;
+  coolingDown: boolean;
   onAddToCart: (dishId: string) => void;
 }) {
   const [draft, setDraft] = useState("");
@@ -211,10 +212,6 @@ function Conversation({
     });
 
   const busy = status === "submitted" || status === "streaming";
-  const coolingDown = cooldownSeconds > 0;
-  const cooldownLabel = cooldownSeconds >= 60
-    ? `${Math.floor(cooldownSeconds / 60)}m ${cooldownSeconds % 60}s`
-    : `${cooldownSeconds}s`;
   const hasMessages = messages.length > 0;
 
   useEffect(() => {
@@ -343,11 +340,6 @@ function Conversation({
         </span>
 
         <div className="composer-actions">
-          {coolingDown && (
-            <span className="composer-cooldown" id="genie-cooldown">
-              Send in {cooldownLabel}
-            </span>
-          )}
           <QuotaRing quota={quota} />
           {busy ? (
             <button
@@ -364,9 +356,8 @@ function Conversation({
               type="submit"
               className="send-circle"
               disabled={!draft.trim() || coolingDown}
-              aria-describedby={coolingDown ? "genie-cooldown" : undefined}
               aria-label="Send message"
-              title={coolingDown ? `Send in ${cooldownLabel}` : "Send"}
+              title={coolingDown ? "Send unavailable during rate limit" : "Send"}
             >
               <ArrowUpIcon size={17} />
             </button>
@@ -511,20 +502,22 @@ function Conversation({
                   ? error.message
                   : "Genie could not respond. Try again, or sign in again if your session expired."}
               </span>
-              <button
-                type="button"
-                className="retry-btn"
-                disabled={busy || coolingDown}
-                onClick={() => {
-                  if (busy || coolingDown) return;
-                  void regenerate({
-                    body: { conversationId },
-                  }).catch(() => undefined);
-                }}
-              >
-                <RefreshIcon size={13} />
-                <span>Retry</span>
-              </button>
+              {!coolingDown && (
+                <button
+                  type="button"
+                  className="retry-btn"
+                  disabled={busy}
+                  onClick={() => {
+                    if (busy) return;
+                    void regenerate({
+                      body: { conversationId },
+                    }).catch(() => undefined);
+                  }}
+                >
+                  <RefreshIcon size={13} />
+                  <span>Retry</span>
+                </button>
+              )}
             </div>
           )}
         </div>
@@ -603,29 +596,19 @@ export function Genie() {
   }
   const [focusSignal, setFocusSignal] = useState(0);
   const [quota, setQuota] = useState<GroqQuota | null>(null);
-  const [cooldown, setCooldown] = useState<{
-    until: number;
-    seconds: number;
-  } | null>(null);
-  const cooldownUntil = cooldown?.until;
+  const [cooldownUntil, setCooldownUntil] = useState<number | null>(null);
   useEffect(() => {
-    if (cooldownUntil === undefined) return;
-    const timer = window.setInterval(() => {
-      const seconds = Math.ceil((cooldownUntil - Date.now()) / 1000);
-      setCooldown((current) => {
-        if (current?.until !== cooldownUntil) return current;
-        return seconds > 0 ? { until: cooldownUntil, seconds } : null;
-      });
-    }, 1000);
-    return () => window.clearInterval(timer);
+    if (cooldownUntil === null) return;
+    return scheduleCooldownEnd(cooldownUntil, () => {
+      setCooldownUntil((current) => current === cooldownUntil ? null : current);
+    });
   }, [cooldownUntil]);
 
   function receiveQuota(next: GroqQuota) {
     setQuota(next);
     const seconds = next.retryAfterSeconds;
-    if (seconds !== undefined && seconds > 0) {
-      const until = Date.now() + seconds * 1000;
-      setCooldown({ seconds, until });
+    if (seconds !== undefined) {
+      setCooldownUntil(seconds > 0 ? Date.now() + seconds * 1000 : null);
     }
   }
   const [prefillRequest, setPrefillRequest] = useState<{
@@ -1288,7 +1271,7 @@ export function Genie() {
           onPrefillApplied={clearPrefill}
           quota={quota}
           onQuota={receiveQuota}
-          cooldownSeconds={cooldown?.seconds ?? 0}
+          coolingDown={cooldownUntil !== null}
           onAddToCart={cartPanel.add}
         />
       </div>

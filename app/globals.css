@@ -1637,12 +1637,6 @@ button {
   filter: brightness(1.08);
 }
 
-.composer-cooldown {
-  color: var(--text-muted);
-  font-size: 0.75rem;
-  white-space: nowrap;
-}
-
 /* Bottom Floating Composer Dock */
 .composer-dock {
   position: absolute;
