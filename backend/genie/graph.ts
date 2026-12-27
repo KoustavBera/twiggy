@@ -93,7 +93,7 @@ const dishQuery = searchFieldsSchema.shape.query
   .nullable()
   .default(null)
   .describe(
-    "Literal named dish or food keywords only (NOT the restaurant name), or null when no dish was named.",
+    "Literal dish, ingredient, or food category required in every match. Use null for open-ended requests that give only a soft preference or filters. Put descriptive wording in input.preference.",
   );
 const restaurantName = searchFieldsSchema.shape.restaurant_name
   .unwrap()
@@ -198,7 +198,7 @@ const searchFilterInput = searchFieldsSchema
   .nullable()
   .default(null)
   .describe(
-    "Only additional filters the user explicitly requested. Use null when the dedicated fields cover the request.",
+    "Additional filters and soft preference explicitly requested by the user. Keep preference alongside any separate dish query or price cap. Use null when there are no additional fields.",
   );
 const menuFilterInput = searchFieldsSchema
   .omit({

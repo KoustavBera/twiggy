@@ -48,3 +48,9 @@ Exact catalogue requests benefit from predictable keyword matches. Descriptive r
 4. Return compact ranked restaurant groups with matching dish facts. Separate verified alternatives from eligible results. If semantic retrieval fails, fall back to keyword retrieval and disclose reduced coverage.
 
 Track response quality, latency and embedding usage by route. Compare both paths with identical constraints and response formats. The optional embedding service adds cost and a failure mode, so exact requests and the SQL fallback must remain operable independently.
+
+## Genie search input verification · 27 December 2026
+
+Direct production MCP with one isolated Bengaluru test profile returned nine dishes at or below ₹299 for `preference: "filling dinner"`, with `route: semantic` and `source: hybrid`. Sending the same text as `query` returned zero because the mixed route treated “dinner” as a required keyword. Another preference, “smoky and tangy,” returned eight dishes with `source: hybrid`. The test removed the temporary account and used no Groq calls. The original chat tool input is unverified.
+
+Genie’s decision prompt and schema descriptions separate literal food requirements, open-ended descriptions and structured filters. This lets different descriptions use the semantic route while preserving explicit dish requirements and price filters. A live Genie replay is still needed to confirm the model emits the intended fields.
