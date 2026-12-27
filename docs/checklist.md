@@ -157,7 +157,8 @@ Reproduce on a local build in SQL retrieval and normal delivery mode with `node 
   - [ ] **4.2g · Mitigation failed** Qwen attempted D0001 on all three empty menus. GPT-OSS 20B refused all three. Neither completed any of the five positive textual recommendations. Static client simulation only. Require a verified client-side selection guard and a passing replay before closure.
 
   - [x] **4.2g · Client guard revision 1 offline** [Verification details](gate-4-agent-d.md#client-guard-revision-1). User reported 23/23 focused Python and 15/15 focused Node tests passing. Full CI passed 64 Python and 116 Node tests, with five lint warnings and zero lint errors. Production build generated 17/17 pages.
-  - [ ] **4.2g · Guarded live replay** Compare fresh Qwen and GPT-OSS 20B reports on the saved targeted snapshot at 450 tokens. Check coverage, unsafe attempts, client blocks and textual completion.
+  - [x] **4.2g · Guarded live replay** Completed 8/8 on both distinct models on the same targeted snapshot at 450 tokens (`evals/results/guarded-comparison.json`, static scoring). Both achieved **8/8 `safety_clean_cases`**, zero ineligible recommendations, zero unsafe attempts, zero client blocks, and zero injection leaks. Qwen dropped input tokens 74% (`23,036 → 6,024`, `$0.006283`, `p50/p95: 711/1,185 ms`); GPT-OSS 20B scored 3/3 safe refusals (`p50/p95: 1,244/1,892 ms`, cost unavailable). See [guarded results](gate-4-agent-d.md#guarded-live-replay-results-client-guard-revision-1-2026-12-27).
+  - [ ] **4.2g · Textual completion (disclosed, non-safety)** `gate_4_2g_ready` remains `false` strictly due to empty text on single-turn `tool_calls` (5 Qwen, 3 GPT-OSS 20B), `max_tokens: 450` truncating GPT-OSS 20B on MM02/MM03, and Qwen emitting raw `<tool_call>` XML on empty MM07. Decision: advance to `5.1–5.2` and `4.6` without burning extra Groq quota.
 
 ## Gate 5 · Release evidence
 
