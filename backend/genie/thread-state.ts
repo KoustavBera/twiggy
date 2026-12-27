@@ -56,6 +56,7 @@ export type ThreadState = {
   topic: "search" | "menu" | "cart" | "order" | null;
   pending: (typeof topics)[number] | null;
   pendingApproval?: PendingApproval | null;
+  pendingSwapDishId?: string | null;
   lastOrderId?: string | null;
 };
 
@@ -65,6 +66,7 @@ export const emptyThread: ThreadState = {
   topic: null,
   pending: null,
   pendingApproval: null,
+  pendingSwapDishId: null,
   lastOrderId: null,
 };
 
@@ -102,6 +104,7 @@ export function summarizeThreadForModel(thread: ThreadState) {
     topic: thread.topic,
     pending: thread.pending,
     pendingApproval,
+    pendingSwap: Boolean(thread.pendingSwapDishId),
     hasLastOrder: Boolean(thread.lastOrderId),
   };
 }

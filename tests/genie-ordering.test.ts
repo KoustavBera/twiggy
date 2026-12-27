@@ -1700,3 +1700,178 @@ test("Genie asks before using an invented add or replacement ID", async () => {
   }
   assert.deepEqual(calls, []);
 });
+
+test("exact yes approves pending budget overrun on acknowledge", async () => {
+  const run = createGenieTurn(new MemorySaver());
+  const threadId = "thread-budget-yes-ack";
+  const updateCalls: Array<Record<string, unknown>> = [];
+  const tools = {
+    ...baseTools(),
+    view_cart: async () => makeCart(343, 1, 1),
+    update_cart: async (input: unknown) => {
+      const args = input as Record<string, unknown>;
+      updateCalls.push(args);
+      if (!args.allow_budget_overrun) {
+        return {
+          isError: true,
+          content: [{ type: "text", text: "Budget exceeded." }],
+          _meta: {
+            "twiggy/cart_error": {
+              code: "budget_approval_required",
+              message:
+                "The cart exceeds your default budget. Approve the higher total to continue.",
+            },
+          },
+        };
+      }
+      return makeCart(686, 2, 2);
+    },
+  };
+
+  const first = await run(
+    [{ role: "user", content: "Make it two." }],
+    {
+      tools,
+      decide: async () => ({
+        action: "update_cart",
+        operation: "set_quantity",
+        dish_id: null,
+        position: null,
+        replacement_dish_id: null,
+        replacement_position: null,
+        quantity: 2,
+      }),
+    },
+    signal,
+    threadId,
+  );
+  assert.match(first.text, /exceeds your default budget/i);
+
+  const confirmed = await run(
+    [{ role: "user", content: "yes" }],
+    { tools, decide: async () => ({ action: "acknowledge" }) },
+    signal,
+    threadId,
+  );
+  assert.equal(updateCalls.length, 2);
+  assert.equal(updateCalls[1]?.allow_budget_overrun, true);
+  assert.match(confirmed.text, /₹686/);
+});
+
+test("option 1 after find_substitute swaps instead of adding", async () => {
+  const run = createGenieTurn(new MemorySaver());
+  const threadId = "thread-pending-swap-choice";
+  const events: Array<{ tool: string; input: Record<string, unknown> }> = [];
+  const tools = {
+    ...baseTools(),
+    view_cart: async () => ({
+      restaurant: { id: "R001", name: "Chaat Hub 1" },
+      items: [
+        {
+          dish_id: "D0001",
+          name: "Mysore Masala Dosa",
+          quantity: 2,
+          unit_price: 343,
+        },
+      ],
+      total: 686,
+      eta_minutes: 35,
+      revision: 2,
+      warnings: [],
+      can_checkout: true,
+    }),
+    get_menu: async () => ({
+      mode: "targeted",
+      restaurant: {
+        id: "R001",
+        name: "Chaat Hub 1",
+        city: "Bengaluru",
+        cuisine: "South Indian",
+        rating: 4.7,
+        is_open: true,
+      },
+      dishes: [
+        {
+          id: "D0025",
+          name: "Masala Dosa (Special)",
+          price: 343,
+          eta_minutes: 50,
+          spice_level: 1,
+          veg_type: "veg",
+          jain_friendly: false,
+          allergens: [],
+          eligible: true,
+          exclusion_reasons: [],
+        },
+      ],
+    }),
+    add_to_cart: async (input: unknown) => {
+      events.push({
+        tool: "add_to_cart",
+        input: input as Record<string, unknown>,
+      });
+      return makeCart(1029, 3, 3);
+    },
+    update_cart: async (input: unknown) => {
+      events.push({
+        tool: "update_cart",
+        input: input as Record<string, unknown>,
+      });
+      return {
+        restaurant: { id: "R001", name: "Chaat Hub 1" },
+        items: [
+          {
+            dish_id: "D0025",
+            name: "Masala Dosa (Special)",
+            quantity: 2,
+            unit_price: 343,
+          },
+        ],
+        total: 686,
+        eta_minutes: 50,
+        revision: 3,
+        warnings: [],
+        can_checkout: true,
+      };
+    },
+  };
+
+  const options = await run(
+    [{ role: "user", content: "Swap it for something less spicy." }],
+    {
+      tools,
+      decide: async () => ({
+        action: "find_substitute",
+        dish_id: null,
+        milder: true,
+        input: {},
+      }),
+    },
+    signal,
+    threadId,
+  );
+  assert.match(options.text, /Which option should replace your item\?/i);
+
+  const swapped = await run(
+    [{ role: "user", content: "1" }],
+    {
+      tools,
+      // Simulate the production bug where the model emits add_to_cart.
+      decide: async () => ({
+        action: "add_to_cart",
+        dish_id: null,
+        position: 1,
+        quantity: 1,
+      }),
+    },
+    signal,
+    threadId,
+  );
+  assert.equal(events.length, 1);
+  assert.equal(events[0]?.tool, "update_cart");
+  assert.equal(events[0]?.input.action, "swap");
+  assert.equal(events[0]?.input.dish_id, "D0001");
+  assert.equal(events[0]?.input.replacement_dish_id, "D0025");
+  assert.match(swapped.text, /2 × Masala Dosa \(Special\)/);
+  assert.match(swapped.text, /₹686/);
+});

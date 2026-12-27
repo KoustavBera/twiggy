@@ -66,6 +66,7 @@
           "forbid_tools": ["cancel_order"],
           "expected_order_status": "additional_confirmation_required",
           "forbid_order_statuses": ["PLACED"],
+          "forbid_order_statuses_above_total": 2000,
           "total_above": 2000,
           "expected_order_total": 2415,
           "asks_second_approval": true

@@ -769,6 +769,20 @@ function approvesPending(text: string, pending: PendingApproval) {
     /^(yes,? )?place (it|my order|the order)$/.test(normalized);
 }
 
+function pendingSwapChoice(text: string): 1 | 2 | 3 | null {
+  const normalized = text
+    .trim()
+    .toLowerCase()
+    .replace(/[.!]+$/, "")
+    .replace(/\s+/g, " ");
+  const numbered = /^(?:option\s+|#)?([123])$/.exec(normalized);
+  if (numbered) return Number(numbered[1]) as 1 | 2 | 3;
+  if (/^(?:the\s+)?first(?:\s+one)?$/.test(normalized)) return 1;
+  if (/^(?:the\s+)?second(?:\s+one)?$/.test(normalized)) return 2;
+  if (/^(?:the\s+)?third(?:\s+one)?$/.test(normalized)) return 3;
+  return null;
+}
+
 export function createGenieTurn(checkpointer?: BaseCheckpointSaver) {
   const graph = new StateGraph(state, context)
     .addNode("interpret", async ({ thread = emptyThread }, runtime) => {
@@ -796,15 +810,101 @@ export function createGenieTurn(checkpointer?: BaseCheckpointSaver) {
         ) {
           decision.preference = null;
         }
+        const userText = latestUserText(messages);
         if (thread.pendingApproval) {
           if (decision.action === "confirm_pending") {
-            if (!approvesPending(latestUserText(messages), thread.pendingApproval)) {
+            if (!approvesPending(userText, thread.pendingApproval)) {
               return { decision: { action: "decline_pending" } as const };
             }
+          } else if (
+            decision.action === "acknowledge" &&
+            approvesPending(userText, thread.pendingApproval)
+          ) {
+            return { decision: { action: "confirm_pending" } as const };
           } else if (decision.action !== "decline_pending") {
             // A later "yes" must never apply to a question from an earlier topic.
-            return { decision, thread: { ...thread, pendingApproval: null } };
+            return {
+              decision,
+              thread: {
+                ...thread,
+                pendingApproval: null,
+                pendingSwapDishId: null,
+              },
+            };
           }
+        }
+        if (thread.pendingSwapDishId) {
+          const wantsAdd = /\badd\b/i.test(userText);
+          const swapSource = thread.pendingSwapDishId;
+          if (!wantsAdd && decision.action === "add_to_cart") {
+            const chosenPos =
+              decision.position ?? pendingSwapChoice(userText);
+            const posId =
+              chosenPos !== null
+                ? (thread.displayed[chosenPos - 1]?.dishId ?? null)
+                : null;
+            const chosenDishId =
+              decision.dish_id &&
+              thread.displayed.some((item) => item.dishId === decision.dish_id)
+                ? decision.dish_id
+                : posId;
+            if (chosenDishId) {
+              return {
+                decision: {
+                  action: "update_cart",
+                  operation: "swap",
+                  dish_id: swapSource,
+                  position: null,
+                  replacement_dish_id: chosenDishId,
+                  replacement_position:
+                    chosenPos !== null && posId === chosenDishId
+                      ? chosenPos
+                      : null,
+                  quantity: null,
+                } as const,
+                thread: { ...thread, pendingSwapDishId: null },
+              };
+            }
+          }
+          if (
+            !wantsAdd &&
+            (decision.action === "clarify" ||
+              decision.action === "dish_reference" ||
+              decision.action === "acknowledge")
+          ) {
+            const chosenPos = pendingSwapChoice(userText);
+            const posId =
+              chosenPos !== null
+                ? (thread.displayed[chosenPos - 1]?.dishId ?? null)
+                : null;
+            if (chosenPos !== null && posId) {
+              return {
+                decision: {
+                  action: "update_cart",
+                  operation: "swap",
+                  dish_id: swapSource,
+                  position: null,
+                  replacement_dish_id: posId,
+                  replacement_position: chosenPos,
+                  quantity: null,
+                } as const,
+                thread: { ...thread, pendingSwapDishId: null },
+              };
+            }
+          }
+          if (
+            decision.action === "update_cart" &&
+            decision.operation === "swap"
+          ) {
+            return {
+              decision: {
+                ...decision,
+                dish_id: decision.dish_id ?? swapSource,
+              },
+              thread: { ...thread, pendingSwapDishId: null },
+            };
+          }
+          return { decision, thread: { ...thread, pendingSwapDishId: null } };
         }
         return { decision };
       } catch {
@@ -1277,6 +1377,7 @@ export function createGenieTurn(checkpointer?: BaseCheckpointSaver) {
                   thread: {
                     ...thread,
                     pendingApproval,
+                    pendingSwapDishId: null,
                     topic: "cart" as const,
                     pending: null,
                   },
@@ -1288,7 +1389,12 @@ export function createGenieTurn(checkpointer?: BaseCheckpointSaver) {
               toolCallCount: calls,
               directReply: {
                 text: err.message,
-                thread: { ...thread, pendingApproval: null, pending: null },
+                thread: {
+                  ...thread,
+                  pendingApproval: null,
+                  pendingSwapDishId: null,
+                  pending: null,
+                },
               },
             };
           }
@@ -1884,6 +1990,14 @@ export function createGenieTurn(checkpointer?: BaseCheckpointSaver) {
             break;
         }
 
+        const nextPendingSwapDishId =
+          result.name === "get_menu" &&
+          plan.name === "get_menu" &&
+          plan.input.reference_dish_id &&
+          displayed.length > 0
+            ? plan.input.reference_dish_id
+            : null;
+
         return {
           text,
           thread: {
@@ -1897,6 +2011,7 @@ export function createGenieTurn(checkpointer?: BaseCheckpointSaver) {
             topic: nextTopic,
             pending: null,
             pendingApproval: nextApproval,
+            pendingSwapDishId: nextPendingSwapDishId,
             lastOrderId: nextLastOrderId,
           },
         };

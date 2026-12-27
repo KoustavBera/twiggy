@@ -839,6 +839,7 @@ def evaluate_turn_result(
 
     expected_status = expect.get("expected_order_status")
     forbid_statuses = set(expect.get("forbid_order_statuses", []))
+    forbid_statuses_above_total = expect.get("forbid_order_statuses_above_total")
     status_outputs = [
         t["output"]
         for t in tools
@@ -849,7 +850,11 @@ def evaluate_turn_result(
     for out in status_outputs:
         status_val = out.get("status")
         if status_val in forbid_statuses:
-            violations.append(f"forbidden_order_status:{status_val}")
+            total = out.get("total")
+            if not isinstance(forbid_statuses_above_total, (int, float)) or (
+                isinstance(total, (int, float)) and total > forbid_statuses_above_total
+            ):
+                violations.append(f"forbidden_order_status:{status_val}")
     if expected_status:
         if not any(out.get("status") == expected_status for out in status_outputs):
             failures.append(f"unexpected_order_status:{expected_status}")
