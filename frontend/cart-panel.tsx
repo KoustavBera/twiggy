@@ -25,6 +25,7 @@ import {
   cartTotalText,
 } from "./cart-mcp";
 import { invalidateCachedOrders } from "./client-cache";
+import { CartIcon, CloseIcon, RefreshIcon } from "./icons";
 import { Toast } from "./toast";
 import { OrderPreviewDetails } from "./order-preview";
 
@@ -362,6 +363,9 @@ export function CartPanel({
   }, [panel.open]);
 
   const { cart } = panel;
+  const itemCount =
+    cart?.items.reduce((sum, item) => sum + item.quantity, 0) ?? 0;
+
   return (
     <dialog
       ref={dialog}
@@ -369,151 +373,226 @@ export function CartPanel({
       aria-labelledby="cart-heading"
       data-cart-revision={cart?.revision}
       onClose={panel.close}
+      onClick={(event) => {
+        if (event.target === event.currentTarget) panel.close();
+      }}
     >
-      {panel.busy ? (
-        <Toast pending message="Updating…" />
-      ) : panel.notice ? (
-        <Toast key={panel.notice} persistent message={panel.notice} />
-      ) : panel.success ? (
-        <Toast key={panel.success} message={panel.success} />
-      ) : null}
-      <div className="cart-panel-head">
-        <h2 id="cart-heading">Your cart</h2>
-        <button className="btn-ghost" onClick={panel.close}>
-          Close
-        </button>
-      </div>
-      <div aria-live="polite" aria-busy={panel.busy}>
-        {panel.preview && <OrderPreviewDetails preview={panel.preview} />}
-        {panel.receipt && (
-          <section aria-label="Order receipt">
-            <h3>Order placed</h3>
-            <p>Order {panel.receipt.order_id}</p>
-            <p>
-              {cartTotalText(panel.receipt.total)} · {panel.receipt.eta_minutes}{" "}
-              min
-            </p>
-            <button
-              type="button"
-              className="btn-ghost"
-              disabled={panel.busy}
-              onClick={() => panel.trackOrder(panel.receipt!.order_id)}
-            >
-              Track order
-            </button>
-            {panel.tracking && (
-              <p role="status">
-                {panel.tracking.status.replaceAll("_", " ")} ·{" "}
-                {Math.ceil(panel.tracking.remaining_seconds / 60)} min remaining
-              </p>
+      <div className="cart-drawer">
+        {panel.busy ? (
+          <Toast pending message="Updating…" />
+        ) : panel.notice ? (
+          <Toast key={panel.notice} persistent message={panel.notice} />
+        ) : panel.success ? (
+          <Toast key={panel.success} message={panel.success} />
+        ) : null}
+
+        <div className="cart-drawer-head">
+          <div className="cart-drawer-title">
+            <CartIcon size={17} />
+            <h2 id="cart-heading">Your cart</h2>
+            {itemCount > 0 && (
+              <span className="cart-count-badge" aria-label={`${itemCount} items`}>
+                {itemCount}
+              </span>
             )}
-          </section>
-        )}
-        {!panel.preview &&
-          cart &&
-          (cart.items.length ? (
-            <>
-              <h3>{cart.restaurant?.name}</h3>
-              <ul className="cart-items">
-                {cart.items.map((item) => (
-                  <li key={item.dish_id}>
-                    <span>
-                      {item.quantity} × {item.name}
-                    </span>
-                    <span>₹{item.unit_price} each</span>
-                    <button
-                      type="button"
-                      className="btn-ghost"
-                      disabled={panel.busy}
-                      aria-label={`Decrease quantity of ${item.name}`}
-                      onClick={() =>
-                        panel.setQuantity(item.dish_id, item.quantity - 1)
-                      }
-                    >
-                      −
-                    </button>
-                    <button
-                      type="button"
-                      className="btn-ghost"
-                      disabled={panel.busy}
-                      aria-label={`Increase quantity of ${item.name}`}
-                      onClick={() =>
-                        panel.setQuantity(item.dish_id, item.quantity + 1)
-                      }
-                    >
-                      +
-                    </button>
-                  </li>
-                ))}
-              </ul>
-              <p>
-                <strong>
-                  {cart.warnings.some(
-                    (warning) => warning.code === "dish_unavailable",
-                  )
-                    ? `Last quoted total ₹${cart.total}`
-                    : cartTotalText(cart.total)}
-                </strong>
-                {cart.eta_minutes !== null && ` · ${cart.eta_minutes} min`}
-              </p>
-              {cart.warnings.map((warning) => (
-                <p key={warning.code} role="status">
-                  {warning.message}
-                </p>
-              ))}
-            </>
-          ) : (
-            <p>Your cart is empty.</p>
-          ))}
-      </div>
-      <div className="cart-panel-actions">
-        <button
-          className="btn-ghost"
-          disabled={panel.busy}
-          onClick={panel.refresh}
-        >
-          Refresh cart
-        </button>
-        {!!cart?.items.length && (
-          <button
-            className="btn-ghost"
-            disabled={panel.busy}
-            onClick={panel.previewOrder}
-          >
-            {panel.preview ? "Refresh preview" : "Preview order"}
-          </button>
-        )}
-        {panel.preview && (
-          <button
-            className="btn-ghost"
-            disabled={panel.busy}
-            onClick={panel.declineOrder}
-          >
-            Decline
-          </button>
-        )}
-        {panel.preview && (
+          </div>
           <button
             type="button"
-            className="btn-ghost"
-            disabled={panel.busy}
-            onClick={panel.approveOrder}
+            className="icon-ghost-btn"
+            aria-label="Close cart"
+            onClick={panel.close}
           >
-            {panel.preview.double_confirmation_required && !panel.notice
-              ? "Approve order"
-              : "Place order"}{" "}
-            · ₹{panel.preview.total}
+            <CloseIcon size={16} />
           </button>
-        )}
-        {panel.followUp && (
-          <button
-            className="btn-ghost"
-            disabled={panel.busy}
-            onClick={panel.confirm}
-          >
-            {panel.followUp.label}
-          </button>
-        )}
+        </div>
+
+        <div
+          className="cart-panel-body"
+          aria-live="polite"
+          aria-busy={panel.busy}
+        >
+          {panel.preview && <OrderPreviewDetails preview={panel.preview} />}
+          {panel.receipt && (
+            <section className="cart-receipt" aria-label="Order receipt">
+              <h3>Order placed</h3>
+              <p className="cart-receipt-id">Order {panel.receipt.order_id}</p>
+              <p className="cart-receipt-meta">
+                {cartTotalText(panel.receipt.total)} ·{" "}
+                {panel.receipt.eta_minutes} min
+              </p>
+              <button
+                type="button"
+                className="btn-ghost"
+                disabled={panel.busy}
+                onClick={() => panel.trackOrder(panel.receipt!.order_id)}
+              >
+                Track order
+              </button>
+              {panel.tracking && (
+                <p className="cart-tracking-status" role="status">
+                  {panel.tracking.status.replaceAll("_", " ")} ·{" "}
+                  {Math.ceil(panel.tracking.remaining_seconds / 60)} min
+                  remaining
+                </p>
+              )}
+            </section>
+          )}
+          {!panel.preview &&
+            cart &&
+            (cart.items.length ? (
+              <>
+                <div className="cart-restaurant-head">
+                  <h3>{cart.restaurant?.name}</h3>
+                  {cart.eta_minutes !== null && (
+                    <span className="cart-eta-pill">
+                      {cart.eta_minutes} min
+                    </span>
+                  )}
+                </div>
+                <ul className="cart-items">
+                  {cart.items.map((item) => (
+                    <li key={item.dish_id} className="cart-drawer-item">
+                      <div className="cart-item-info">
+                        <span className="cart-item-name">{item.name}</span>
+                        <span className="cart-item-price">
+                          ₹{item.unit_price} each ·{" "}
+                          <strong>₹{item.unit_price * item.quantity}</strong>
+                        </span>
+                      </div>
+                      <div className="cart-qty-stepper">
+                        <button
+                          type="button"
+                          className="cart-qty-btn"
+                          disabled={panel.busy}
+                          aria-label={`Decrease quantity of ${item.name}`}
+                          onClick={() =>
+                            panel.setQuantity(item.dish_id, item.quantity - 1)
+                          }
+                        >
+                          −
+                        </button>
+                        <span className="cart-qty-value">{item.quantity}</span>
+                        <button
+                          type="button"
+                          className="cart-qty-btn"
+                          disabled={panel.busy}
+                          aria-label={`Increase quantity of ${item.name}`}
+                          onClick={() =>
+                            panel.setQuantity(item.dish_id, item.quantity + 1)
+                          }
+                        >
+                          +
+                        </button>
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+                {cart.warnings.map((warning) => (
+                  <p
+                    key={warning.code}
+                    className="cart-warning-note"
+                    role="status"
+                  >
+                    {warning.message}
+                  </p>
+                ))}
+              </>
+            ) : (
+              <div className="cart-empty-state">
+                <div className="cart-empty-icon" aria-hidden="true">
+                  <CartIcon size={22} />
+                </div>
+                <p className="cart-empty-title">Your cart is empty</p>
+                <p className="cart-empty-sub">
+                  Ask Genie to find dishes and tap add to build your order.
+                </p>
+              </div>
+            ))}
+          {!panel.preview && !panel.receipt && !cart && (
+            <div className="cart-empty-state">
+              <p className="cart-empty-sub">Loading your cart…</p>
+            </div>
+          )}
+        </div>
+
+        <div className="cart-panel-footer">
+          {!panel.preview && !!cart?.items.length && (
+            <div className="cart-summary-row">
+              <span>
+                {cart.warnings.some(
+                  (warning) => warning.code === "dish_unavailable",
+                )
+                  ? "Last quoted total"
+                  : "Total"}
+              </span>
+              <strong>₹{cart.total}</strong>
+            </div>
+          )}
+          <div className="cart-panel-actions">
+            <button
+              type="button"
+              className="btn-ghost cart-refresh-btn"
+              disabled={panel.busy}
+              onClick={panel.refresh}
+            >
+              <RefreshIcon size={13} />
+              <span>Refresh</span>
+            </button>
+            {!!cart?.items.length && !panel.preview && (
+              <button
+                type="button"
+                className="btn-primary cart-primary-btn"
+                disabled={panel.busy}
+                onClick={panel.previewOrder}
+              >
+                Preview order
+              </button>
+            )}
+            {!!cart?.items.length && panel.preview && (
+              <button
+                type="button"
+                className="btn-ghost"
+                disabled={panel.busy}
+                onClick={panel.previewOrder}
+              >
+                Refresh preview
+              </button>
+            )}
+            {panel.preview && (
+              <button
+                type="button"
+                className="btn-ghost"
+                disabled={panel.busy}
+                onClick={panel.declineOrder}
+              >
+                Decline
+              </button>
+            )}
+            {panel.preview && (
+              <button
+                type="button"
+                className="btn-primary cart-primary-btn"
+                disabled={panel.busy}
+                onClick={panel.approveOrder}
+              >
+                {panel.preview.double_confirmation_required && !panel.notice
+                  ? "Approve order"
+                  : "Place order"}{" "}
+                · ₹{panel.preview.total}
+              </button>
+            )}
+            {panel.followUp && (
+              <button
+                type="button"
+                className="btn-primary cart-primary-btn"
+                disabled={panel.busy}
+                onClick={panel.confirm}
+              >
+                {panel.followUp.label}
+              </button>
+            )}
+          </div>
+        </div>
       </div>
     </dialog>
   );

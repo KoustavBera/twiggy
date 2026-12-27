@@ -41,6 +41,7 @@ import {
   CheckIcon,
   CloseIcon,
   CopyIcon,
+  EditIcon,
   GenieMark,
   LogOutIcon,
   MessageIcon,
@@ -541,6 +542,12 @@ export function Genie() {
   const [sessions, setSessions] = useState<ChatSession[]>(() =>
     initialUser ? (getCachedChats(initialUser.id) ?? []) : [],
   );
+  const [chatMenu, setChatMenu] = useState<{
+    item: ChatSession;
+    x: number;
+    y: number;
+  } | null>(null);
+  const chatMenuRef = useRef<HTMLDivElement>(null);
   const [activeMessages, setActiveMessages] = useState<UIMessage[]>([]);
   const [historyVersion, setHistoryVersion] = useState(0);
   const selection = useRef(0);
@@ -845,6 +852,7 @@ export function Genie() {
         event.stopPropagation();
         setSearchOpen((prev) => !prev);
       } else if (event.key === "Escape") {
+        setChatMenu(null);
         setSearchOpen(false);
         if (window.innerWidth < 860) setSidebarOpen(false);
       }
@@ -852,6 +860,27 @@ export function Genie() {
     window.addEventListener("keydown", onKeyDown, true);
     return () => window.removeEventListener("keydown", onKeyDown, true);
   }, [authStatus, profile]);
+
+  useEffect(() => {
+    if (!chatMenu) return;
+    function closeMenu(event: Event) {
+      if (
+        event instanceof PointerEvent &&
+        chatMenuRef.current?.contains(event.target as Node)
+      ) {
+        return;
+      }
+      setChatMenu(null);
+    }
+    window.addEventListener("pointerdown", closeMenu);
+    window.addEventListener("scroll", closeMenu, true);
+    window.addEventListener("resize", closeMenu);
+    return () => {
+      window.removeEventListener("pointerdown", closeMenu);
+      window.removeEventListener("scroll", closeMenu, true);
+      window.removeEventListener("resize", closeMenu);
+    };
+  }, [chatMenu]);
 
   useEffect(() => {
     if (searchOpen) {
@@ -989,11 +1018,25 @@ export function Genie() {
             </p>
           ) : (
             sessions.map((item) => (
-              <div className="history-row" key={item.id}>
+              <div
+                className="history-row"
+                key={item.id}
+                onContextMenu={(event) => {
+                  event.preventDefault();
+                  const x = Math.min(event.clientX, window.innerWidth - 156);
+                  const y = Math.min(event.clientY, window.innerHeight - 52);
+                  setChatMenu({
+                    item,
+                    x: Math.max(8, x),
+                    y: Math.max(8, y),
+                  });
+                }}
+              >
                 <button
                   type="button"
                   className={`sidebar-chat-item${item.id === conversationId ? " is-active" : ""}`}
                   onClick={() => {
+                    setChatMenu(null);
                     void selectChat(item.id);
                     if (window.innerWidth < 860) setSidebarOpen(false);
                   }}
@@ -1002,20 +1045,17 @@ export function Genie() {
                   <span>{item.title}</span>
                 </button>
                 <button
-                  className="history-action"
+                  type="button"
+                  className="history-action history-edit-btn"
                   title="Rename chat"
                   aria-label={"Rename " + item.title}
-                  onClick={() => void changeChat(item, false)}
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    setChatMenu(null);
+                    void changeChat(item, false);
+                  }}
                 >
-                  ✎
-                </button>
-                <button
-                  className="history-action"
-                  title="Delete chat"
-                  aria-label={"Delete " + item.title}
-                  onClick={() => void changeChat(item, true)}
-                >
-                  <CloseIcon size={14} />
+                  <EditIcon size={13} />
                 </button>
               </div>
             ))
@@ -1180,6 +1220,30 @@ export function Genie() {
 
       {feedback && <Toast key={feedback.time} message={feedback.message} />}
       <CartPanel panel={cartPanel} />
+
+      {chatMenu && (
+        <div
+          ref={chatMenuRef}
+          className="chat-context-menu"
+          role="menu"
+          aria-label={`Actions for ${chatMenu.item.title}`}
+          style={{ left: chatMenu.x, top: chatMenu.y }}
+        >
+          <button
+            type="button"
+            className="chat-context-item is-danger"
+            role="menuitem"
+            onClick={() => {
+              const target = chatMenu.item;
+              setChatMenu(null);
+              void changeChat(target, true);
+            }}
+          >
+            <CloseIcon size={13} />
+            <span>Remove</span>
+          </button>
+        </div>
+      )}
 
       {searchOpen && (
         <div

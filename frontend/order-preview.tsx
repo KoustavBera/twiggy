@@ -7,24 +7,34 @@ export function OrderPreviewDetails({
   preview: OrderPreviewDisplay;
 }) {
   return (
-    <section aria-label="Order preview">
-      <h3>Order preview · {preview.restaurant.name}</h3>
+    <section className="cart-preview-section" aria-label="Order preview">
+      <div className="cart-restaurant-head">
+        <h3>{preview.restaurant.name}</h3>
+        <span className="cart-eta-pill">{preview.eta_minutes} min</span>
+      </div>
       <ul className="cart-items">
         {preview.items.map((item) => (
-          <li key={item.dish_id}>
-            <span>
-              {item.quantity} × {item.name}
-            </span>
-            <span>₹{item.unit_price} each</span>
+          <li key={item.dish_id} className="cart-drawer-item">
+            <div className="cart-item-info">
+              <span className="cart-item-name">
+                {item.quantity} × {item.name}
+              </span>
+              <span className="cart-item-price">₹{item.unit_price} each</span>
+            </div>
+            <strong className="cart-item-subtotal">
+              ₹{item.unit_price * item.quantity}
+            </strong>
           </li>
         ))}
       </ul>
-      <p>Deliver to {preview.delivery_address_summary}</p>
-      <p>
-        <strong>{cartTotalText(preview.total)}</strong> · {preview.eta_minutes}{" "}
-        min
+      <p className="cart-preview-meta">
+        Deliver to {preview.delivery_address_summary}
       </p>
-      <p>
+      <div className="cart-summary-row">
+        <span>Total</span>
+        <strong>{cartTotalText(preview.total).replace("Total ", "")}</strong>
+      </div>
+      <p className="cart-preview-note">
         Expires at{" "}
         <time dateTime={preview.expires_at}>
           {new Date(preview.expires_at).toLocaleTimeString(undefined, {
@@ -38,9 +48,6 @@ export function OrderPreviewDetails({
           ? "This total requires two separate approvals."
           : "Awaiting approval."}
       </p>
-      {preview.double_confirmation_required && (
-        <p>This total requires two approvals.</p>
-      )}
     </section>
   );
 }
