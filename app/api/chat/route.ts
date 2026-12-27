@@ -26,6 +26,32 @@ function sanitizeToolOutput(toolName: string, output: unknown): unknown {
   return output;
 }
 
+function readToolErrorText(output: unknown): string {
+  if (typeof output === "object" && output !== null) {
+    const record = output as {
+      _meta?: Record<string, unknown>;
+      content?: Array<{ text?: unknown }>;
+    };
+    const meta = record._meta?.["twiggy/cart_error"] as
+      { message?: unknown } | undefined;
+    const raw =
+      typeof meta?.message === "string"
+        ? meta.message
+        : typeof record.content?.[0]?.text === "string"
+          ? record.content[0].text
+          : "";
+    if (raw.trim()) {
+      return raw
+        .replace(
+          /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi,
+          "[redacted]",
+        )
+        .slice(0, 240);
+    }
+  }
+  return "This action needs attention. Check Genie's reply below.";
+}
+
 export async function POST(request: Request) {
   let client: Awaited<ReturnType<typeof connectGenieMcp>> | undefined;
   const close = async () => {
@@ -204,7 +230,7 @@ export async function POST(request: Request) {
                   writer.write({
                     type: "tool-output-error",
                     toolCallId: targetId,
-                    errorText: "Action requires attention.",
+                    errorText: readToolErrorText(output),
                   });
                 } else {
                   writer.write({

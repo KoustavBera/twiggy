@@ -5,7 +5,10 @@ import { searchTrace } from "../backend/contracts/search";
 import {
   BrainIcon,
   CartIcon,
+  CheckIcon,
   ChevronDownIcon,
+  CloseIcon,
+  RefreshIcon,
   SearchIcon,
   StarIcon,
   UtensilsIcon,
@@ -163,10 +166,13 @@ function ToolIcon({ toolName }: { toolName: string }) {
     toolName === "add_to_cart" ||
     toolName === "update_cart" ||
     toolName === "preview_order" ||
-    toolName === "place_order"
+    toolName === "get_order_history"
   ) {
     return <CartIcon size={13} />;
   }
+  if (toolName === "place_order") return <CheckIcon size={13} />;
+  if (toolName === "track_order") return <RefreshIcon size={13} />;
+  if (toolName === "cancel_order") return <CloseIcon size={13} />;
   return <SearchIcon size={13} />;
 }
 
@@ -246,12 +252,14 @@ export function ToolActivityPill({
   state,
   input,
   output,
+  errorText,
   onAddToCart,
 }: {
   toolName: string;
   state: string;
   input: unknown;
   output: unknown;
+  errorText?: string;
   onAddToCart?: (dishId: string) => void;
 }) {
   const [open, setOpen] = useState(false);
@@ -322,7 +330,8 @@ export function ToolActivityPill({
         <div className="tool-drawer">
           {failed && (
             <p className="tool-error-text">
-              This lookup could not be completed. Try asking again.
+              {errorText ||
+                "This lookup could not be completed. Try asking again."}
             </p>
           )}
 

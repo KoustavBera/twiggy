@@ -94,6 +94,8 @@ Completed work and planned checks. See the [roadmap](roadmap.md) for acceptance 
   - Reproduce against the local server with the Gate 2.9 migration and the default preview TTL using `node --import tsx scripts/preview-mcp-smoke.ts http://127.0.0.1:3102 --place`. The suite uses and removes temporary users and isolated catalogue fixtures.
 - [x] **2.10 · Direct MCP baseline** Saved [paired SQL and hybrid reports](../evals/baselines/gate-2.10/20261226T220508Z_retrieval-comparison.json). Both passed 9/9 attempts with zero safety violations. Verified live vectors, cache hits, exact/filter-only embedding bypass, and a separately forced SQL fallback. Verified scripted approval, declined preview with an unchanged cart, and a real diet refusal. Removed 19/19 temporary accounts. Zero Groq calls.
 - [ ] **2.10 · Live Genie evidence** Still needed for clarification, natural-language refusal and approval, full conversation timing, and model usage/cost.
+  - [x] Implemented `evals/e2e_eval.py` (`evals/runner.py --mode e2e`) with M6 metric reporting (`task_success`, `safety_violations`, `avg_tool_calls`, full/tool `p50`/`p95` latency, `estimated_cost_usd`) and `data-usage` streaming from `/api/chat`. Verified offline in `tests/test_e2e_eval.py`.
+  - [ ] Run paced live `--mode e2e` (25–40 intents) after deploying the latest build.
 
 ## Gate 3 · Complete MCP and transaction safety
 
@@ -105,7 +107,7 @@ Reproduce with `node --import tsx scripts/cart-mcp-smoke.ts http://127.0.0.1:310
 
 - [x] **3.2** Local MCP verified that cart edits preserve request exclusions and hard caps. Rejected swaps preserved the cart.
 - [x] **3.3–3.3a · Local MCP** At ₹2,000 one approval placed the order. At ₹2,001 a first-approval race issued one distinct second ID with the original deadline and created no order. Local tests rejected a foreign, stale or expired second ID. The final race placed one order. The focused final approval check used `preview-mcp-smoke.ts` with `--high-only` against the local production build.
-- [ ] **3.3b** Genie has a separate second approval action. Manual Genie and Inspector checks remain open.
+- [ ] **3.3b** Genie now wires all 10 MCP tools (`add_to_cart`, `update_cart`, `preview_order`, `place_order`, `track_order`, `cancel_order`, `get_order_history`) with code-enforced two-stage approval above ₹2,000, restaurant-switch/budget-overrun confirmation, and confirmation-ID redaction (`tests/genie-ordering.test.ts`). Live Genie and manual Inspector checks remain open.
 - [x] **3.4–3.4a · Local MCP** Verified confirmation rejection, closure and requote checks, one stored order under retries, and rollback after a forced database insert failure. Successful placement returned the receipt and cleared the cart.
 
 - [x] **3.5–3.5a · Local MCP** Verified all five delivery stages, owner isolation, progress, remaining time, and normal plus 60/90-second schedules from the persisted order. A process configured differently preserved the original schedule.

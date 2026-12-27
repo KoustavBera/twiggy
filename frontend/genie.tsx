@@ -432,6 +432,10 @@ function Conversation({
                         part.state === "output-available"
                           ? part.output
                           : undefined;
+                      const errorText =
+                        part.state === "output-error"
+                          ? part.errorText
+                          : undefined;
                       return (
                         <ToolActivityPill
                           key={part.toolCallId}
@@ -439,6 +443,7 @@ function Conversation({
                           state={part.state}
                           input={part.input}
                           output={output}
+                          errorText={errorText}
                           onAddToCart={onAddToCart}
                         />
                       );
