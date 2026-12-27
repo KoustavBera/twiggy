@@ -7,8 +7,6 @@
 </p>
 
 <p align="center">
-  <a href="https://twiggy-iota-nine.vercel.app"><img src="https://img.shields.io/badge/Live%20App-Vercel-111111?style=flat-square&logo=vercel&logoColor=white" alt="Live App" /></a>
-  <a href="https://twiggy-iota-nine.vercel.app/mcp"><img src="https://img.shields.io/badge/MCP-Streamable%20HTTP-4F46E5?style=flat-square" alt="MCP Streamable HTTP" /></a>
   <img src="https://img.shields.io/badge/Next.js-16-000000?style=flat-square&logo=nextdotjs&logoColor=white" alt="Next.js 16" />
   <img src="https://img.shields.io/badge/TypeScript-5.9-3178C6?style=flat-square&logo=typescript&logoColor=white" alt="TypeScript 5.9" />
   <img src="https://img.shields.io/badge/Node.js-22.x-339933?style=flat-square&logo=nodedotjs&logoColor=white" alt="Node.js 22" />
