@@ -42,7 +42,7 @@ async function run() {
     env.SUPABASE_SECRET_KEY,
     authOptions,
   ).auth.admin;
-  const { db, close } = openDatabase(env.DATABASE_URL);
+  const { db, close } = openDatabase(env.DATABASE_URL, { pooled: false });
   const testUsers: string[] = [];
   const evalTokens: string[] = [];
 

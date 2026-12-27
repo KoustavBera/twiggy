@@ -26,6 +26,16 @@ import { groqQuotaSchema, type GroqQuota } from "../backend/genie/quota";
 import { AuthScreen, type AuthUser } from "./auth-screen";
 import { CartPanel, useCartPanel } from "./cart-panel";
 import {
+  clearClientCache,
+  fetchSessionCached,
+  getCachedChats,
+  getCachedSession,
+  setCachedChats,
+  setCachedSession,
+  updateCachedSessionProfile,
+  type CachedSession,
+} from "./client-cache";
+import {
   ArrowDownIcon,
   ArrowUpIcon,
   CheckIcon,
@@ -498,19 +508,39 @@ function Conversation({
 }
 
 export function Genie() {
+  const [initialSession] = useState<CachedSession | null>(() =>
+    getCachedSession(),
+  );
+  const initialUser =
+    initialSession?.authenticated && initialSession.user
+      ? initialSession.user
+      : null;
+  const initialAvatar: AvatarPreference | null = initialUser
+    ? (initialSession?.avatar ?? {
+        avatarId: defaultAvatarId(initialUser.id),
+        useOauthAvatar: true,
+      })
+    : null;
+
   const [authStatus, setAuthStatus] = useState<
     "loading" | "signed_out" | "signed_in"
-  >("loading");
-  const [user, setUser] = useState<AuthUser | null>(null);
+  >(initialUser ? "signed_in" : "loading");
+  const [user, setUser] = useState<AuthUser | null>(initialUser);
   const [feedback, setFeedback] = useState<{ message: string; time: number }>();
   const [authNotice, setAuthNotice] = useState("");
-  const [profile, setProfile] = useState<OrderingProfile | null>(null);
-  const [avatar, setAvatar] = useState<AvatarPreference | null>(null);
+  const [profile, setProfile] = useState<OrderingProfile | null>(
+    initialUser ? (initialSession?.profile ?? null) : null,
+  );
+  const [avatar, setAvatar] = useState<AvatarPreference | null>(initialAvatar);
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
-  const [conversationId, setConversationId] = useState("");
-  const [sessions, setSessions] = useState<ChatSession[]>([]);
+  const [conversationId, setConversationId] = useState(() =>
+    initialUser ? crypto.randomUUID() : "",
+  );
+  const [sessions, setSessions] = useState<ChatSession[]>(() =>
+    initialUser ? (getCachedChats(initialUser.id) ?? []) : [],
+  );
   const [activeMessages, setActiveMessages] = useState<UIMessage[]>([]);
   const [historyVersion, setHistoryVersion] = useState(0);
   const selection = useRef(0);
@@ -535,7 +565,10 @@ export function Genie() {
       const request = ++sequence;
       try {
         const chats = await recentChats();
-        if (active && request === sequence) setSessions(chats);
+        if (active && request === sequence) {
+          setCachedChats(owner!, chats);
+          setSessions(chats);
+        }
       } catch {
         if (active && request === sequence)
           setFeedback({
@@ -546,13 +579,13 @@ export function Genie() {
     }
     function sync(event: StorageEvent) {
       if (event.key === "twiggy:session-change") {
-        void fetch("/api/auth/session", { cache: "no-store" })
-          .then(async (response) => {
-            if (!response.ok) return;
-            const session = await response.json();
+        void fetchSessionCached()
+          .then((session) => {
             if (!active) return;
-            if (session.user?.id !== owner) window.location.reload();
-            else {
+            if (!session.authenticated || session.user?.id !== owner) {
+              clearClientCache();
+              window.location.reload();
+            } else {
               setProfile(session.profile ?? null);
               if (session.avatar) setAvatar(session.avatar);
             }
@@ -595,6 +628,7 @@ export function Genie() {
   ) {
     setProfile(saved);
     setAvatar(savedAvatar);
+    updateCachedSessionProfile(saved, savedAvatar);
     setFeedback({ message: "Preferences saved", time: Date.now() });
     notifyTabs();
   }
@@ -602,6 +636,7 @@ export function Genie() {
 
   const clearClientSession = useCallback(
     (resetCart: () => void, notice = "") => {
+      clearClientCache();
       resetCart();
       setFeedback(undefined);
       setUser(null);
@@ -649,17 +684,7 @@ export function Genie() {
 
     async function hydrateSession() {
       try {
-        const response = await fetch("/api/auth/session", {
-          credentials: "same-origin",
-          cache: "no-store",
-        });
-        if (!response.ok) throw new Error("session unavailable");
-        const data = (await response.json()) as {
-          authenticated: boolean;
-          user?: AuthUser;
-          profile?: OrderingProfile | null;
-          avatar?: AvatarPreference;
-        };
+        const data = await fetchSessionCached();
         if (cancelled) return;
         if (data.authenticated && data.user) {
           setUser(data.user);
@@ -670,10 +695,16 @@ export function Genie() {
               useOauthAvatar: true,
             },
           );
-          setConversationId(crypto.randomUUID());
+          setConversationId((prev) => prev || crypto.randomUUID());
           setAuthNotice("");
           setAuthStatus("signed_in");
         } else {
+          clearClientCache();
+          setUser(null);
+          setProfile(null);
+          setAvatar(null);
+          setConversationId("");
+          setSessions([]);
           setAuthNotice(
             oauthError
               ? "Social sign-in could not be completed. Please try again."
@@ -683,12 +714,14 @@ export function Genie() {
         }
       } catch {
         if (cancelled) return;
-        setAuthNotice(
-          oauthError
-            ? "Social sign-in could not be completed. Please try again."
-            : "",
-        );
-        setAuthStatus("signed_out");
+        if (!initialUser) {
+          setAuthNotice(
+            oauthError
+              ? "Social sign-in could not be completed. Please try again."
+              : "",
+          );
+          setAuthStatus("signed_out");
+        }
       }
     }
 
@@ -696,7 +729,7 @@ export function Genie() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [initialUser]);
 
   const startNewChat = useCallback(() => {
     const id = crypto.randomUUID();
@@ -772,15 +805,20 @@ export function Genie() {
     loadedAvatar?: AvatarPreference,
   ) {
     const id = crypto.randomUUID();
+    const resolvedAvatar = loadedAvatar ?? {
+      avatarId: defaultAvatarId(signedInUser.id),
+      useOauthAvatar: true,
+    };
+    setCachedSession({
+      authenticated: true,
+      user: signedInUser,
+      profile: loadedProfile,
+      avatar: resolvedAvatar,
+    });
     notifyTabs();
     setUser(signedInUser);
     setProfile(loadedProfile);
-    setAvatar(
-      loadedAvatar ?? {
-        avatarId: defaultAvatarId(signedInUser.id),
-        useOauthAvatar: true,
-      },
-    );
+    setAvatar(resolvedAvatar);
     setConversationId(id);
     setSessions([]);
     selection.current++;

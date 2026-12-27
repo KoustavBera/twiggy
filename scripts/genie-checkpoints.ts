@@ -9,7 +9,7 @@ async function setup() {
   const env = parseEnv(readFileSync(".env", "utf8"));
   const url = verifiedDatabaseUrl(env, "DIRECT_URL");
   verifiedDatabaseUrl(env, "DATABASE_URL");
-  const { db, close } = openDatabase(url);
+  const { db, close } = openDatabase(url, { pooled: false });
   const saver = openGenieCheckpointer(url);
   try {
     const [target] = await db.execute(

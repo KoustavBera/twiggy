@@ -1,13 +1,20 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   orderHistorySchema,
   orderTrackingSchema,
   type OrderTracking,
 } from "../backend/contracts/order";
 import { callBrowserCartTool, CartRequestError } from "./cart-mcp";
+import {
+  clearClientCache,
+  fetchSessionCached,
+  getCachedOrders,
+  getCachedSession,
+  setCachedOrders,
+} from "./client-cache";
 import { GenieMark, RefreshIcon } from "./icons";
 import { ThemeToggle } from "./theme-toggle";
 import { Toast } from "./toast";
@@ -21,9 +28,17 @@ function statusTone(status: string) {
 }
 
 export function Orders() {
-  const [orders, setOrders] = useState<OrderList>();
+  const [initialOwner] = useState<string | undefined>(() => {
+    const session = getCachedSession();
+    return session?.authenticated ? session.user?.id : undefined;
+  });
+  const ownerIdRef = useRef<string | undefined>(initialOwner);
+  const [orders, setOrders] = useState<OrderList | undefined>(() =>
+    initialOwner ? getCachedOrders(initialOwner) : undefined,
+  );
   const [tracking, setTracking] = useState<Record<string, OrderTracking>>({});
   const [signedOut, setSignedOut] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
   const [reload, setReload] = useState(0);
@@ -32,17 +47,41 @@ export function Orders() {
 
   useEffect(() => {
     let active = true;
-    void callBrowserCartTool("get_order_history", { limit: 50 })
-      .then((result) => {
-        if (active) setOrders(orderHistorySchema.parse(result).orders);
+    const ownerPromise = ownerIdRef.current
+      ? Promise.resolve(ownerIdRef.current)
+      : fetchSessionCached()
+          .then((session) =>
+            session.authenticated ? session.user?.id : undefined,
+          )
+          .catch(() => undefined);
+
+    void Promise.all([
+      callBrowserCartTool("get_order_history", { limit: 50 }),
+      ownerPromise,
+    ])
+      .then(([result, resolvedOwner]) => {
+        if (!active) return;
+        const parsed = orderHistorySchema.parse(result).orders;
+        if (resolvedOwner) {
+          ownerIdRef.current = resolvedOwner;
+          setCachedOrders(resolvedOwner, parsed);
+        }
+        setOrders(parsed);
+        setError("");
       })
       .catch((e) => {
         if (!active) return;
         if (e instanceof CartRequestError && e.status === 401) {
+          clearClientCache();
+          ownerIdRef.current = undefined;
+          setOrders(undefined);
           setSignedOut(true);
         } else {
           setError("Couldn’t load orders. Please retry.");
         }
+      })
+      .finally(() => {
+        if (active) setRefreshing(false);
       });
     return () => {
       active = false;
@@ -51,8 +90,8 @@ export function Orders() {
 
   function refreshOrders() {
     setError("");
-    setOrders(undefined);
     setSignedOut(false);
+    setRefreshing(true);
     setReload((n) => n + 1);
   }
 
@@ -66,6 +105,9 @@ export function Orders() {
       setTracking((prev) => ({ ...prev, [id]: next }));
     } catch (e) {
       if (e instanceof CartRequestError && e.status === 401) {
+        clearClientCache();
+        ownerIdRef.current = undefined;
+        setOrders(undefined);
         setSignedOut(true);
       } else {
         setError("Couldn’t refresh tracking. Please retry.");
@@ -115,7 +157,7 @@ export function Orders() {
               className="icon-pill-btn"
               aria-label="Refresh orders"
               title="Refresh orders"
-              disabled={loading}
+              disabled={loading || refreshing}
               onClick={refreshOrders}
             >
               <RefreshIcon size={15} />
@@ -151,9 +193,23 @@ export function Orders() {
         )}
 
         {!signedOut && loading && (
-          <section className="orders-state-card" role="status">
-            <p>Loading orders…</p>
-          </section>
+          <div className="orders-list" role="status" aria-busy="true">
+            <span className="sr-only">Loading orders…</span>
+            {Array.from({ length: 3 }, (_, index) => (
+              <article className="order-card" key={index} aria-hidden="true">
+                <div className="skeleton-order-head">
+                  <div className="skeleton skeleton-line is-title" style={{ width: "44%" }} />
+                  <div className="skeleton skeleton-line is-title" style={{ width: 64 }} />
+                </div>
+                <div className="skeleton skeleton-line" style={{ width: 138 }} />
+                <div className="skeleton skeleton-line" style={{ width: "78%" }} />
+                <div className="skeleton-order-foot">
+                  <div className="skeleton skeleton-chip" style={{ width: 96 }} />
+                  <div className="skeleton skeleton-chip" style={{ width: 92 }} />
+                </div>
+              </article>
+            ))}
+          </div>
         )}
 
         {!signedOut && !orders && error && (

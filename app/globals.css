@@ -381,9 +381,7 @@ button {
 
 @keyframes theme-reveal {
   from {
-    clip-path: circle(
-      0 at var(--theme-transition-x) var(--theme-transition-y)
-    );
+    clip-path: circle(0 at var(--theme-transition-x) var(--theme-transition-y));
   }
   to {
     clip-path: circle(
@@ -2809,4 +2807,118 @@ button {
 }
 .history-action:last-child:hover {
   color: var(--danger);
+}
+
+/* Skeleton loading placeholders */
+.skeleton {
+  position: relative;
+  overflow: hidden;
+  border-radius: 8px;
+  background: var(--subtle-fill-hover);
+}
+.skeleton::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  transform: translateX(-100%);
+  background: linear-gradient(
+    90deg,
+    transparent,
+    rgba(255, 255, 255, 0.08),
+    transparent
+  );
+  animation: skeleton-shimmer 1.35s ease-in-out infinite;
+}
+:root[data-theme="light"] .skeleton::after {
+  background: linear-gradient(
+    90deg,
+    transparent,
+    rgba(15, 23, 42, 0.07),
+    transparent
+  );
+}
+.skeleton-circle {
+  width: 60px;
+  height: 60px;
+  border-radius: 999px;
+  flex-shrink: 0;
+}
+.skeleton-line {
+  height: 12px;
+  max-width: 100%;
+}
+.skeleton-line.is-title {
+  height: 16px;
+}
+.skeleton-pill {
+  height: 36px;
+  border-radius: var(--radius-pill);
+}
+.skeleton-input {
+  height: 42px;
+  border-radius: 12px;
+}
+.skeleton-stack {
+  display: grid;
+  gap: 0.5rem;
+  min-width: 0;
+  flex: 1;
+}
+.skeleton-avatar-row {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+}
+.skeleton-chip-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+.skeleton-chip {
+  width: 82px;
+  height: 32px;
+  border-radius: var(--radius-pill);
+}
+.skeleton-grid-4 {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0.5rem;
+}
+.skeleton-icon-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(46px, 1fr));
+  gap: 0.65rem;
+}
+.skeleton-icon-tile {
+  width: 46px;
+  height: 46px;
+  border-radius: 999px;
+}
+.skeleton-order-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+}
+.skeleton-order-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  margin-top: 0.35rem;
+}
+@keyframes skeleton-shimmer {
+  100% {
+    transform: translateX(100%);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .skeleton::after {
+    animation: none;
+  }
+}
+@media (max-width: 600px) {
+  .skeleton-grid-4 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }

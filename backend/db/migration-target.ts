@@ -4,7 +4,9 @@ import { openDatabase } from "./client";
 
 export function migrationDatabase() {
   const env = parseEnv(readFileSync(".env", "utf8"));
-  return openDatabase(verifiedDatabaseUrl(env, "DIRECT_URL"));
+  return openDatabase(verifiedDatabaseUrl(env, "DIRECT_URL"), {
+    pooled: false,
+  });
 }
 
 export function verifiedDatabaseUrl(

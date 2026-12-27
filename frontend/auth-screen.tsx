@@ -4,6 +4,7 @@ import { Toast } from "./toast";
 import { useState, type FormEvent } from "react";
 import type { AvatarPreference } from "../backend/contracts/avatar";
 import type { OrderingProfile } from "../backend/contracts/profile";
+import { setCachedSession } from "./client-cache";
 import { GenieMark } from "./icons";
 
 export type AuthUser = {
@@ -129,6 +130,7 @@ export function AuthScreen({
       if (!data.authenticated || !data.user) {
         throw new Error("Could not start your session. Please try again.");
       }
+      setCachedSession(data);
       onAuthenticated(data.user, data.profile ?? null, data.avatar);
     } catch (error) {
       setNotice(

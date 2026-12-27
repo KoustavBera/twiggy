@@ -2,25 +2,34 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import {
   defaultAvatarId,
   type AvatarPreference,
 } from "../backend/contracts/avatar";
 import type { OrderingProfile } from "../backend/contracts/profile";
 import type { AuthUser } from "./auth-screen";
+import {
+  clearClientCache,
+  fetchSessionCached,
+  getCachedSession,
+  updateCachedSessionProfile,
+  type CachedSession,
+} from "./client-cache";
 import { GenieMark, LogOutIcon } from "./icons";
 import { ALLERGENS, CITIES, DIET_OPTIONS } from "./profile-modal";
 import { ThemeToggle } from "./theme-toggle";
 import { Toast } from "./toast";
 import { AvatarPicker } from "./user-avatar";
 
-type SessionPayload = {
-  authenticated: boolean;
-  user?: AuthUser;
-  profile?: OrderingProfile | null;
-  avatar?: AvatarPreference;
-};
+function resolveAvatar(user: AuthUser, avatar?: AvatarPreference): AvatarPreference {
+  return (
+    avatar ?? {
+      avatarId: defaultAvatarId(user.id),
+      useOauthAvatar: true,
+    }
+  );
+}
 
 function sameAllergens(
   a: OrderingProfile["allergens"],
@@ -33,64 +42,44 @@ function sameAllergens(
 
 export function Settings() {
   const router = useRouter();
-  const [status, setStatus] = useState<"loading" | "signed_out" | "ready">(
-    "loading",
+  const [initialSession] = useState<CachedSession | null>(() =>
+    getCachedSession(),
   );
-  const [user, setUser] = useState<AuthUser | null>(null);
-  const [savedProfile, setSavedProfile] = useState<OrderingProfile | null>(
-    null,
-  );
-  const [savedAvatar, setSavedAvatar] = useState<AvatarPreference | null>(null);
+  const initialUser =
+    initialSession?.authenticated && initialSession.user
+      ? initialSession.user
+      : null;
+  const initialProfile = initialUser ? (initialSession?.profile ?? null) : null;
+  const initialAvatar = initialUser
+    ? resolveAvatar(initialUser, initialSession?.avatar)
+    : null;
 
-  const [city, setCity] = useState("");
-  const [diet, setDiet] = useState<OrderingProfile["diet"] | "">("");
-  const [budget, setBudget] = useState("");
-  const [allergens, setAllergens] = useState<OrderingProfile["allergens"]>([]);
-  const [avatar, setAvatar] = useState<AvatarPreference | null>(null);
+  const [status, setStatus] = useState<"loading" | "signed_out" | "ready">(
+    initialUser ? "ready" : "loading",
+  );
+  const [user, setUser] = useState<AuthUser | null>(initialUser);
+  const [savedProfile, setSavedProfile] = useState<OrderingProfile | null>(
+    initialProfile,
+  );
+  const [savedAvatar, setSavedAvatar] = useState<AvatarPreference | null>(
+    initialAvatar,
+  );
+
+  const [city, setCity] = useState(initialProfile?.city ?? "");
+  const [diet, setDiet] = useState<OrderingProfile["diet"] | "">(
+    initialProfile?.diet ?? "",
+  );
+  const [budget, setBudget] = useState(
+    initialProfile ? String(initialProfile.budget) : "",
+  );
+  const [allergens, setAllergens] = useState<OrderingProfile["allergens"]>(
+    initialProfile?.allergens ?? [],
+  );
+  const [avatar, setAvatar] = useState<AvatarPreference | null>(initialAvatar);
 
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [toast, setToast] = useState<{ message: string; time: number }>();
-
-  useEffect(() => {
-    let active = true;
-    async function load() {
-      try {
-        const response = await fetch("/api/auth/session", {
-          credentials: "same-origin",
-          cache: "no-store",
-        });
-        if (!response.ok) throw new Error("unavailable");
-        const data = (await response.json()) as SessionPayload;
-        if (!active) return;
-        if (!data.authenticated || !data.user) {
-          setStatus("signed_out");
-          return;
-        }
-        const resolvedAvatar: AvatarPreference = data.avatar ?? {
-          avatarId: defaultAvatarId(data.user.id),
-          useOauthAvatar: true,
-        };
-        setUser(data.user);
-        setSavedProfile(data.profile ?? null);
-        setSavedAvatar(resolvedAvatar);
-        setCity(data.profile?.city ?? "");
-        setDiet(data.profile?.diet ?? "");
-        setBudget(data.profile ? String(data.profile.budget) : "");
-        setAllergens(data.profile?.allergens ?? []);
-        setAvatar(resolvedAvatar);
-        setStatus("ready");
-      } catch {
-        if (!active) return;
-        setError("Could not load your settings. Please refresh.");
-        setStatus("signed_out");
-      }
-    }
-    void load();
-    return () => {
-      active = false;
-    };
-  }, []);
 
   const parsedBudget = budget.trim() === "" ? NaN : Number(budget);
   const canSubmit =
@@ -122,6 +111,51 @@ export function Settings() {
     allergens,
   ]);
 
+  const isDirtyRef = useRef(isDirty);
+  const currentUserIdRef = useRef<string | null>(initialUser?.id ?? null);
+  useEffect(() => {
+    isDirtyRef.current = isDirty;
+  }, [isDirty]);
+
+  useEffect(() => {
+    let active = true;
+    async function load() {
+      try {
+        const data = await fetchSessionCached();
+        if (!active) return;
+        if (!data.authenticated || !data.user) {
+          currentUserIdRef.current = null;
+          setStatus("signed_out");
+          return;
+        }
+        const sameUser = currentUserIdRef.current === data.user.id;
+        currentUserIdRef.current = data.user.id;
+        setUser(data.user);
+        if (!sameUser || !isDirtyRef.current) {
+          const resolvedAvatar = resolveAvatar(data.user, data.avatar);
+          setSavedProfile(data.profile ?? null);
+          setSavedAvatar(resolvedAvatar);
+          setCity(data.profile?.city ?? "");
+          setDiet(data.profile?.diet ?? "");
+          setBudget(data.profile ? String(data.profile.budget) : "");
+          setAllergens(data.profile?.allergens ?? []);
+          setAvatar(resolvedAvatar);
+        }
+        setStatus("ready");
+      } catch {
+        if (!active) return;
+        if (!currentUserIdRef.current) {
+          setError("Could not load your settings. Please refresh.");
+          setStatus("signed_out");
+        }
+      }
+    }
+    void load();
+    return () => {
+      active = false;
+    };
+  }, []);
+
   function toggleAllergen(tag: OrderingProfile["allergens"][number]) {
     setAllergens((prev) =>
       prev.includes(tag) ? prev.filter((item) => item !== tag) : [...prev, tag],
@@ -141,6 +175,7 @@ export function Settings() {
       method: "POST",
       credentials: "same-origin",
     }).catch(() => undefined);
+    clearClientCache();
     notifyTabs();
     router.push("/");
   }
@@ -177,6 +212,8 @@ export function Settings() {
         body: JSON.stringify({ ...payload, avatar }),
       });
       if (response.status === 401) {
+        clearClientCache();
+        currentUserIdRef.current = null;
         setStatus("signed_out");
         return;
       }
@@ -189,6 +226,7 @@ export function Settings() {
       const persistedProfile = data.profile ?? payload;
       setSavedProfile(persistedProfile);
       setSavedAvatar(avatar);
+      updateCachedSessionProfile(persistedProfile, avatar);
       notifyTabs();
       setToast({ message: "Settings saved", time: Date.now() });
     } catch (err) {
@@ -264,9 +302,62 @@ export function Settings() {
         {toast && <Toast key={toast.time} message={toast.message} />}
 
         {status === "loading" && (
-          <section className="orders-state-card" role="status">
-            <p>Loading settings…</p>
-          </section>
+          <div className="settings-form" role="status" aria-busy="true">
+            <span className="sr-only">Loading settings…</span>
+            <section className="settings-card" aria-hidden="true">
+              <div className="settings-card-head">
+                <div className="skeleton skeleton-line is-title" style={{ width: 132 }} />
+                <div className="skeleton skeleton-line" style={{ width: "68%", marginTop: 8 }} />
+              </div>
+              <div className="skeleton-avatar-row">
+                <div className="skeleton skeleton-circle" />
+                <div className="skeleton-stack">
+                  <div className="skeleton skeleton-line is-title" style={{ width: 150 }} />
+                  <div className="skeleton skeleton-line" style={{ width: 220 }} />
+                </div>
+                <div className="skeleton skeleton-chip" />
+              </div>
+              <div className="skeleton-icon-grid">
+                {Array.from({ length: 10 }, (_, index) => (
+                  <div key={index} className="skeleton skeleton-icon-tile" />
+                ))}
+              </div>
+            </section>
+
+            <section className="settings-card" aria-hidden="true">
+              <div className="settings-card-head">
+                <div className="skeleton skeleton-line is-title" style={{ width: 170 }} />
+                <div className="skeleton skeleton-line" style={{ width: "74%", marginTop: 8 }} />
+              </div>
+              <div className="field-row">
+                <div className="skeleton-stack">
+                  <div className="skeleton skeleton-line" style={{ width: 48 }} />
+                  <div className="skeleton skeleton-input" />
+                </div>
+                <div className="skeleton-stack">
+                  <div className="skeleton skeleton-line" style={{ width: 120 }} />
+                  <div className="skeleton skeleton-input" />
+                </div>
+              </div>
+              <div className="skeleton-stack">
+                <div className="skeleton skeleton-line" style={{ width: 42 }} />
+                <div className="skeleton-grid-4">
+                  <div className="skeleton skeleton-pill" />
+                  <div className="skeleton skeleton-pill" />
+                  <div className="skeleton skeleton-pill" />
+                  <div className="skeleton skeleton-pill" />
+                </div>
+              </div>
+              <div className="skeleton-stack">
+                <div className="skeleton skeleton-line" style={{ width: 185 }} />
+                <div className="skeleton-chip-row">
+                  {Array.from({ length: 6 }, (_, index) => (
+                    <div key={index} className="skeleton skeleton-chip" />
+                  ))}
+                </div>
+              </div>
+            </section>
+          </div>
         )}
 
         {status === "signed_out" && (

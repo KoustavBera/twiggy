@@ -24,6 +24,7 @@ import {
   CartRequestError,
   cartTotalText,
 } from "./cart-mcp";
+import { invalidateCachedOrders } from "./client-cache";
 import { Toast } from "./toast";
 import { OrderPreviewDetails } from "./order-preview";
 
@@ -182,6 +183,7 @@ export function useCartPanel(
             "Second approval required. Review and select Place order again to confirm.",
           );
         } else if (order.status === "PLACED") {
+          invalidateCachedOrders();
           setReceipt(order);
           setCart(undefined);
         }

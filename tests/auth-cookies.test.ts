@@ -381,19 +381,22 @@ test("verifyRequestIdentity verifies cookie session, enforces CSRF, ignores cook
   }
 });
 
-test("proxy matcher excludes /mcp, /api/health, /api/eval/token, /api/internal, and static assets", () => {
+test("proxy matcher excludes /mcp, /api/*, and static assets", () => {
   assert.equal(proxyConfig.matcher.length, 1);
   // Next.js matcher syntax wraps the segment regex inside "/(...)".
   const raw = proxyConfig.matcher[0];
   const regex = new RegExp(`^${raw}$`);
 
   assert.equal(regex.test("/"), true);
+  assert.equal(regex.test("/settings"), true);
+  assert.equal(regex.test("/orders"), true);
   assert.equal(regex.test("/auth/callback"), true);
-  assert.equal(regex.test("/api/profile"), true);
-  assert.equal(regex.test("/api/chat"), true);
 
   assert.equal(regex.test("/mcp"), false);
   assert.equal(regex.test("/mcp/stream"), false);
+  assert.equal(regex.test("/api/profile"), false);
+  assert.equal(regex.test("/api/chat"), false);
+  assert.equal(regex.test("/api/auth/session"), false);
   assert.equal(regex.test("/api/health"), false);
   assert.equal(regex.test("/api/eval/token"), false);
   assert.equal(regex.test("/api/internal/profile-persistence"), false);
