@@ -10,12 +10,14 @@ export type CartToolName =
   | "update_cart"
   | "preview_order"
   | "place_order"
+  | "get_order_history"
   | "track_order";
 
 export type CartToolArgs =
   | AddToCartArguments
   | UpdateCartArguments
   | { order_id: string }
+  | { limit: number }
   | PlaceOrderArguments
   | Record<string, never>;
 

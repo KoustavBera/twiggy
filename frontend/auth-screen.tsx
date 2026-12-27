@@ -1,5 +1,6 @@
 "use client";
 
+import { Toast } from "./toast";
 import { useState, type FormEvent } from "react";
 import type { OrderingProfile } from "../backend/contracts/profile";
 import { GenieMark } from "./icons";
@@ -207,11 +208,7 @@ export function AuthScreen({
             {info}
           </p>
         )}
-        {notice && (
-          <p className="inline-alert" role="alert">
-            {notice}
-          </p>
-        )}
+        {notice && <Toast persistent message={notice} />}
 
         <button type="submit" className="btn-primary" disabled={busy}>
           {busy

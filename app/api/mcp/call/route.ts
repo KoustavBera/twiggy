@@ -14,6 +14,7 @@ const mcpCallBodySchema = z.object({
     "preview_order",
     "place_order",
     "track_order",
+    "get_order_history",
   ]),
   arguments: z.record(z.string(), z.unknown()).default({}),
 });

@@ -64,6 +64,13 @@
       "when": 1798243200008,
       "tag": "0008_order_lifecycle",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1798243200009,
+      "tag": "0009_chat_history",
+      "breakpoints": true
     }
   ]
 }

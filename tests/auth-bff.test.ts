@@ -196,7 +196,7 @@ test("POST /api/mcp/call dispatches allowlisted tools in-process through MCP wit
     return Response.json(session.user);
   });
 
-  for (const name of ["update_cart", "track_order"]) {
+  for (const name of ["update_cart", "track_order", "get_order_history"]) {
     const response = await mcpCallPost(
       new Request("https://app.example.test/api/mcp/call", {
         method: "POST",
@@ -205,7 +205,7 @@ test("POST /api/mcp/call dispatches allowlisted tools in-process through MCP wit
           Cookie: `${COOKIE_NAME}=${encodeSessionCookie(session)}`,
           "Content-Type": "application/json",
         },
-        body: JSON.stringify({ name, arguments: {} }),
+        body: JSON.stringify({ name, arguments: { limit: 0 } }),
       }),
     );
     assert.equal(response.status, 200, `${name} must reach MCP validation`);

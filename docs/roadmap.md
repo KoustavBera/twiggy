@@ -154,6 +154,8 @@ Each checkbox is a small deliverable with an observable check. Complete gates 1�
 - [ ] **3.7 · Release verification** Replay all eight tools against the deployed endpoint with Genie disabled and verify Commerce API parity.
 - [x] **3.7a · Local MCP** Added read-only `get_order_history`. Verified newest-first ordering, UUID tie-breaking, empty history, bounded requests, status summaries and isolation between two users. Both temporary accounts and catalogue fixtures were removed.
 - [ ] **3.8** Repeat through Genie, including edit after preview and tracking. Test the same account across clients. An external edit invalidates Genie's prior preview.
+  - User verified in deployed Genie that adding a ₹343 dosa matched the chat cart read. After approving the budget increase in a second tab, the first tab displayed two dosas at ₹686 and showed the action to request a fresh preview.
+  - The user then reported completing the new-chat and reload sequence. The deployed Genie receipt showed ₹686, and tracking returned `PLACED`. The cross-client refresh was exercised in two browser tabs.
 - [ ] **3.8a** Verify Genie reuses successful edits without a follow-up read. Test refresh after context loss, a new conversation, a suspected external edit and an explicit refresh request. Compare the panel with the latest persisted cart revision.
 
 **Pass when** every required tool passes its cumulative contract suite with zero safety violations and no breaking schema changes. Keep the original ordering demo working.

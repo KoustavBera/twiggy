@@ -40,6 +40,9 @@ import {
 import { MarkdownText } from "./markdown";
 import { DIET_OPTIONS, ProfileForm } from "./profile-modal";
 import { QuotaRing } from "./quota-ring";
+import { chatPrefix, readThreads, saveThread } from "./chat-history";
+import { Orders } from "./orders";
+import { Toast } from "./toast";
 import { ThemeToggle } from "./theme-toggle";
 import { MemoryTracePill, ToolActivityPill } from "./tool-activity";
 
@@ -129,6 +132,7 @@ function Conversation({
   conversationId,
   initialMessages,
   onPersist,
+  onComplete,
   focusSignal,
   prefillRequest,
   onPrefillApplied,
@@ -138,6 +142,7 @@ function Conversation({
 }: {
   conversationId: string;
   initialMessages: UIMessage[];
+  onComplete: (messages: UIMessage[]) => void;
   onPersist: (id: string, messages: UIMessage[]) => void;
   focusSignal: number;
   prefillRequest: { text: string; seq: number } | null;
@@ -152,25 +157,19 @@ function Conversation({
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const stickToBottomRef = useRef(true);
 
-  const {
-    messages,
-    sendMessage,
-    status,
-    stop,
-    error,
-    clearError,
-    regenerate,
-  } = useChat({
-    id: conversationId,
-    messages: initialMessages,
-    transport,
-    onData(part) {
-      if (part.type === "data-quota") {
-        const parsed = groqQuotaSchema.safeParse(part.data);
-        if (parsed.success) onQuota(parsed.data);
-      }
-    },
-  });
+  const { messages, sendMessage, status, stop, error, clearError, regenerate } =
+    useChat({
+      id: conversationId,
+      messages: initialMessages,
+      transport,
+      onFinish: ({ messages }) => onComplete(messages),
+      onData(part) {
+        if (part.type === "data-quota") {
+          const parsed = groqQuotaSchema.safeParse(part.data);
+          if (parsed.success) onQuota(parsed.data);
+        }
+      },
+    });
 
   const busy = status === "submitted" || status === "streaming";
   const hasMessages = messages.length > 0;
@@ -343,10 +342,7 @@ function Conversation({
             <h1>What are you craving today?</h1>
           </div>
 
-          <div
-            className="cloud-thoughts"
-            aria-label="Prompt templates"
-          >
+          <div className="cloud-thoughts" aria-label="Prompt templates">
             {PROMPT_TEMPLATES.map((tpl, idx) => (
               <button
                 key={tpl.label}
@@ -460,7 +456,7 @@ function Conversation({
           )}
 
           {error && (
-            <div className="chat-error-banner" role="alert">
+            <div className="genie-toast warning" role="alert">
               <span>
                 Genie could not respond. Try again, or sign in again if your
                 session expired.
@@ -510,6 +506,8 @@ export function Genie() {
     "loading" | "signed_out" | "signed_in"
   >("loading");
   const [user, setUser] = useState<AuthUser | null>(null);
+  const [ordersOpen, setOrdersOpen] = useState(false);
+  const [feedback, setFeedback] = useState<{ message: string; time: number }>();
   const [authNotice, setAuthNotice] = useState("");
   const [profile, setProfile] = useState<OrderingProfile | null>(null);
   const [showProfileModal, setShowProfileModal] = useState(false);
@@ -518,9 +516,9 @@ export function Genie() {
   const [searchQuery, setSearchQuery] = useState("");
   const [conversationId, setConversationId] = useState("");
   const [sessions, setSessions] = useState<ChatSession[]>([]);
-  const [messageStore, setMessageStore] = useState<
-    Record<string, UIMessage[]>
-  >({});
+  const [messageStore, setMessageStore] = useState<Record<string, UIMessage[]>>(
+    {},
+  );
   const [focusSignal, setFocusSignal] = useState(0);
   const [quota, setQuota] = useState<GroqQuota | null>(null);
   const [prefillRequest, setPrefillRequest] = useState<{
@@ -528,11 +526,80 @@ export function Genie() {
     seq: number;
   } | null>(null);
 
+  const owner = user?.id;
+  useEffect(() => {
+    if (!owner) return;
+    let active = true;
+    function restore() {
+      if (!owner) return;
+      try {
+        const chats = readThreads(localStorage, owner);
+        const saved = new Map(chats.map((chat) => [chat.id, chat]));
+        setSessions((prev) => [
+          ...chats.map(({ id, title, updatedAt }) => ({
+            id,
+            title,
+            updatedAt,
+          })),
+          ...prev.filter((c) => !saved.has(c.id)),
+        ]);
+        setMessageStore((prev) => ({
+          ...prev,
+          ...Object.fromEntries(chats.map((c) => [c.id, c.messages])),
+        }));
+      } catch {
+        setFeedback({
+          message: "Chat history unavailable in this browser",
+          time: Date.now(),
+        });
+      }
+    }
+    function sync(event: StorageEvent) {
+      if (event.key === "twiggy:session-change") {
+        void fetch("/api/auth/session", { cache: "no-store" })
+          .then(async (response) => {
+            if (!response.ok) return;
+            const session = await response.json();
+            if (!active) return;
+            if (session.user?.id !== owner) window.location.reload();
+            else setProfile(session.profile ?? null);
+          })
+          .catch(() =>
+            setFeedback({
+              message: "Refresh to check your profile",
+              time: Date.now(),
+            }),
+          );
+      } else if (owner && event.key?.startsWith(chatPrefix(owner))) restore();
+    }
+    const timer = setTimeout(restore, 0);
+    window.addEventListener("storage", sync);
+    return () => {
+      active = false;
+      clearTimeout(timer);
+      window.removeEventListener("storage", sync);
+    };
+  }, [owner]);
+  function notifyTabs() {
+    try {
+      localStorage.setItem("twiggy:session-change", crypto.randomUUID());
+    } catch {
+      /* Storage disabled */
+    }
+  }
+  function profileSaved(saved: OrderingProfile) {
+    setProfile(saved);
+    setShowProfileModal(false);
+    setFeedback({ message: "Preferences saved", time: Date.now() });
+    notifyTabs();
+  }
   const searchInputRef = useRef<HTMLInputElement>(null);
 
   const clearClientSession = useCallback(
     (resetCart: () => void, notice = "") => {
       resetCart();
+      setOrdersOpen(false);
+      setFeedback(undefined);
       setUser(null);
       setProfile(null);
       setConversationId("");
@@ -658,6 +725,7 @@ export function Genie() {
     loadedProfile: OrderingProfile | null,
   ) {
     const id = crypto.randomUUID();
+    notifyTabs();
     setUser(signedInUser);
     setProfile(loadedProfile);
     setConversationId(id);
@@ -675,6 +743,7 @@ export function Genie() {
       credentials: "same-origin",
     }).catch(() => undefined);
     clearClientSession(cartPanel.reset);
+    notifyTabs();
   }
 
   useEffect(() => {
@@ -761,7 +830,7 @@ export function Genie() {
         <ProfileForm
           initialProfile={null}
           mode="onboarding"
-          onSaved={(saved) => setProfile(saved)}
+          onSaved={profileSaved}
           onUnauthorized={handleUnauthorized}
         />
       </main>
@@ -814,7 +883,7 @@ export function Genie() {
         </button>
 
         <div className="sidebar-list">
-          <p className="sidebar-section-label">This session</p>
+          <p className="sidebar-section-label">Recent chats</p>
           {sessions.length === 0 ? (
             <p className="sidebar-empty">
               Your conversations will appear here.
@@ -844,12 +913,14 @@ export function Genie() {
             onClick={() => setShowProfileModal(true)}
           >
             <div className="profile-avatar" aria-hidden="true">
-              {profile.city.slice(0, 1).toUpperCase()}
+              {user?.email?.[0]?.toUpperCase() || "U"}
             </div>
             <div className="profile-meta">
-              <span className="profile-title">{profile.city}</span>
+              <span className="profile-title" title={user?.email ?? undefined}>
+                {user?.email || "My profile"}
+              </span>
               <span className="profile-sub">
-                {dietLabel(profile.diet)} · ₹{profile.budget}
+                {profile.city} · {dietLabel(profile.diet)} · ₹{profile.budget}
                 {profile.allergens.length > 0
                   ? ` · ${profile.allergens.length} excl.`
                   : ""}
@@ -858,6 +929,24 @@ export function Genie() {
             <SlidersIcon size={14} className="profile-edit-icon" />
           </button>
 
+          <button
+            type="button"
+            className="sidebar-signout-btn"
+            onClick={() => setOrdersOpen(true)}
+          >
+            <svg
+              width="15"
+              height="15"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.7"
+              aria-hidden="true"
+            >
+              <path d="M5 3h14v18l-4-2-3 2-3-2-4 2zM8 8h8M8 13h6" />
+            </svg>
+            View orders
+          </button>
           <button
             type="button"
             className="sidebar-signout-btn"
@@ -928,8 +1017,15 @@ export function Genie() {
           )}
 
           <div className="topbar-right">
-            <button type="button" className="icon-pill-btn" onClick={cartPanel.refresh}>
-              Cart{cartPanel.cart?.items.length ? ` · ₹${cartPanel.cart.total}` : ""}
+            <button
+              type="button"
+              className="quiet-pill-btn cart-chip"
+              onClick={cartPanel.refresh}
+            >
+              Cart
+              {cartPanel.cart?.items.length
+                ? ` · ₹${cartPanel.cart.total}`
+                : ""}
             </button>
             <button
               type="button"
@@ -961,6 +1057,17 @@ export function Genie() {
           conversationId={conversationId}
           initialMessages={activeMessages}
           onPersist={persistMessages}
+          onComplete={(messages) => {
+            if (!owner) return;
+            try {
+              saveThread(localStorage, owner, conversationId, messages);
+            } catch {
+              setFeedback({
+                message: "Couldn’t save this chat in your browser",
+                time: Date.now(),
+              });
+            }
+          }}
           focusSignal={focusSignal}
           prefillRequest={prefillRequest}
           onPrefillApplied={clearPrefill}
@@ -970,16 +1077,20 @@ export function Genie() {
         />
       </div>
 
+      {feedback && <Toast key={feedback.time} message={feedback.message} />}
+      {ordersOpen && (
+        <Orders
+          close={() => setOrdersOpen(false)}
+          expired={handleUnauthorized}
+        />
+      )}
       <CartPanel panel={cartPanel} />
 
       {showProfileModal && (
         <ProfileForm
           initialProfile={profile}
           mode="edit"
-          onSaved={(saved) => {
-            setProfile(saved);
-            setShowProfileModal(false);
-          }}
+          onSaved={profileSaved}
           onCancel={() => setShowProfileModal(false)}
           onUnauthorized={handleUnauthorized}
         />

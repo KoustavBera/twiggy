@@ -117,6 +117,9 @@ Reproduce with `node --import tsx scripts/cart-mcp-smoke.ts http://127.0.0.1:310
 
 Reproduce on a local build in SQL retrieval and normal delivery mode with `node --import tsx scripts/preview-mcp-smoke.ts http://127.0.0.1:3120 --history`.
 
+- [x] **3.8–3.8a · Manual Genie checks** User verified cart read and same-account cross-tab refresh from ₹343 to ₹686, reported completing new chat and reload, and showed a ₹686 receipt with tracking status `PLACED`.
+- [ ] **3.8–3.8a · Remaining evidence** Verify a same-user edit from an independent bearer MCP client and capture the request trace showing that Genie uses the successful edit response without a follow-up read.
+
 ## Gate 4 · Retrieval optimization
 
 - [ ] **4.1–4.2e** Replay both modes after Gate 3. Tune routing, indexing, cache, fusion and fallback separately using the [benchmark protocol](roadmap.md#benchmark-protocol).

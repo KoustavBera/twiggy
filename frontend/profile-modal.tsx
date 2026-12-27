@@ -1,5 +1,6 @@
 "use client";
 
+import { Toast } from "./toast";
 import { useState, type FormEvent } from "react";
 import type { OrderingProfile } from "../backend/contracts/profile";
 import { CloseIcon, GenieMark } from "./icons";
@@ -238,11 +239,7 @@ export function ProfileForm({
         </div>
       )}
 
-      {notice && (
-        <p className="inline-alert" role="alert">
-          {notice}
-        </p>
-      )}
+      {notice && <Toast persistent message={notice} />}
 
       <div className="profile-actions">
         {mode === "edit" && onCancel && (

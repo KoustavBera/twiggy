@@ -24,6 +24,7 @@ import {
   CartRequestError,
   cartTotalText,
 } from "./cart-mcp";
+import { Toast } from "./toast";
 import { OrderPreviewDetails } from "./order-preview";
 
 type CartAction =
@@ -44,6 +45,7 @@ export function useCartPanel(
   const [tracking, setTracking] = useState<OrderTracking>();
   const confirmation = useRef<{ id: string; revision: number } | null>(null);
   const [open, setOpen] = useState(false);
+  const [success, setSuccess] = useState("");
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
   const [followUp, setFollowUp] = useState<{
@@ -63,6 +65,7 @@ export function useCartPanel(
     setCart(undefined);
     setPreview(undefined);
     setOpen(false);
+    setSuccess("");
     setBusy(false);
     setNotice("");
     setFollowUp(undefined);
@@ -72,6 +75,7 @@ export function useCartPanel(
     async function refreshCart(reveal = false) {
       if (!authenticated) return;
       if (reveal) {
+        setSuccess("");
         setOpen(true);
         setNotice("");
         setFollowUp(undefined);
@@ -83,6 +87,7 @@ export function useCartPanel(
         return;
       }
 
+      setSuccess("");
       const operation = Symbol();
       pending.current = operation;
       setBusy(true);
@@ -129,19 +134,20 @@ export function useCartPanel(
   }, [authenticated, conversationId, refreshCart]);
 
   useEffect(() => {
-    if (!open) return;
+    if (!authenticated) return;
     const refreshOnFocus = () => {
       void refreshCart();
     };
     window.addEventListener("focus", refreshOnFocus);
     return () => window.removeEventListener("focus", refreshOnFocus);
-  }, [open, refreshCart]);
+  }, [authenticated, refreshCart]);
 
   async function run(action: CartAction) {
     if (!authenticated || pending.current) return;
     const operation = Symbol();
     pending.current = operation;
     setOpen(true);
+    setSuccess("");
     setBusy(true);
     setNotice("");
     setFollowUp(undefined);
@@ -182,7 +188,15 @@ export function useCartPanel(
       } else if (action.name === "track_order") {
         setTracking(orderTrackingSchema.parse(result));
       } else {
-        setCart(cartSnapshotSchema.parse(result));
+        const updated = cartSnapshotSchema.parse(result);
+        setCart(updated);
+        setSuccess(
+          updated.items.length
+            ? (adding ? "Added to cart" : "Cart updated") +
+                " · ₹" +
+                updated.total
+            : "Cart cleared",
+        );
       }
     } catch (error) {
       if (pending.current !== operation) return;
@@ -278,6 +292,7 @@ export function useCartPanel(
     open,
     busy,
     notice,
+    success,
     reset,
     followUp,
     close: () => {
@@ -353,6 +368,13 @@ export function CartPanel({
       data-cart-revision={cart?.revision}
       onClose={panel.close}
     >
+      {panel.busy ? (
+        <Toast pending message="Updating…" />
+      ) : panel.notice ? (
+        <Toast key={panel.notice} persistent message={panel.notice} />
+      ) : panel.success ? (
+        <Toast key={panel.success} message={panel.success} />
+      ) : null}
       <div className="cart-panel-head">
         <h2 id="cart-heading">Your cart</h2>
         <button className="btn-ghost" onClick={panel.close}>
@@ -360,8 +382,6 @@ export function CartPanel({
         </button>
       </div>
       <div aria-live="polite" aria-busy={panel.busy}>
-        {panel.busy && <p>Updating cart…</p>}
-        {panel.notice && <p role="alert">{panel.notice}</p>}
         {panel.preview && <OrderPreviewDetails preview={panel.preview} />}
         {panel.receipt && (
           <section aria-label="Order receipt">
@@ -382,7 +402,7 @@ export function CartPanel({
             {panel.tracking && (
               <p role="status">
                 {panel.tracking.status.replaceAll("_", " ")} ·{" "}
-                {panel.tracking.remaining_seconds} seconds remaining
+                {Math.ceil(panel.tracking.remaining_seconds / 60)} min remaining
               </p>
             )}
           </section>
