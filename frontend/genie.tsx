@@ -506,7 +506,6 @@ export function Genie() {
   const [authNotice, setAuthNotice] = useState("");
   const [profile, setProfile] = useState<OrderingProfile | null>(null);
   const [avatar, setAvatar] = useState<AvatarPreference | null>(null);
-  const [showProfileModal, setShowProfileModal] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
@@ -596,7 +595,6 @@ export function Genie() {
   ) {
     setProfile(saved);
     setAvatar(savedAvatar);
-    setShowProfileModal(false);
     setFeedback({ message: "Preferences saved", time: Date.now() });
     notifyTabs();
   }
@@ -614,7 +612,6 @@ export function Genie() {
       selection.current++;
       setActiveMessages([]);
       setSidebarOpen(false);
-      setShowProfileModal(false);
       setSearchOpen(false);
       setAuthNotice(notice);
       setAuthStatus("signed_out");
@@ -789,7 +786,6 @@ export function Genie() {
     selection.current++;
     setActiveMessages([]);
     setSidebarOpen(false);
-    setShowProfileModal(false);
     setAuthNotice("");
     setAuthStatus("signed_in");
   }
@@ -812,7 +808,6 @@ export function Genie() {
         setSearchOpen((prev) => !prev);
       } else if (event.key === "Escape") {
         setSearchOpen(false);
-        setShowProfileModal(false);
         if (window.innerWidth < 860) setSidebarOpen(false);
       }
     }
@@ -990,10 +985,10 @@ export function Genie() {
         </div>
 
         <div className="sidebar-foot">
-          <button
-            type="button"
+          <Link
+            href="/settings"
             className="sidebar-profile-card"
-            onClick={() => setShowProfileModal(true)}
+            aria-label="Open settings"
           >
             <div className="profile-avatar" aria-hidden="true">
               <UserAvatar user={user} avatar={activeAvatar} size={32} />
@@ -1010,7 +1005,7 @@ export function Genie() {
               </span>
             </div>
             <SlidersIcon size={14} className="profile-edit-icon" />
-          </button>
+          </Link>
 
           <Link href="/orders" className="sidebar-signout-btn">
             <svg
@@ -1106,11 +1101,10 @@ export function Genie() {
                 ? ` · ₹${cartPanel.cart.total}`
                 : ""}
             </button>
-            <button
-              type="button"
+            <Link
+              href="/settings"
               className="profile-chip-btn profile-chip-with-avatar"
-              aria-label="Edit ordering preferences"
-              onClick={() => setShowProfileModal(true)}
+              aria-label="Open settings"
             >
               <UserAvatar user={user} avatar={activeAvatar} size={22} />
               <span>{profile.city}</span>
@@ -1118,7 +1112,7 @@ export function Genie() {
                 ·
               </span>
               <span>{dietLabel(profile.diet)}</span>
-            </button>
+            </Link>
             <ThemeToggle />
             <button
               type="button"
@@ -1148,18 +1142,6 @@ export function Genie() {
 
       {feedback && <Toast key={feedback.time} message={feedback.message} />}
       <CartPanel panel={cartPanel} />
-
-      {showProfileModal && (
-        <ProfileForm
-          user={user}
-          initialProfile={profile}
-          initialAvatar={activeAvatar}
-          mode="edit"
-          onSaved={profileSaved}
-          onCancel={() => setShowProfileModal(false)}
-          onUnauthorized={handleUnauthorized}
-        />
-      )}
 
       {searchOpen && (
         <div

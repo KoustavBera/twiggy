@@ -51,17 +51,22 @@ export function AvatarPicker({
   user,
   value,
   onChange,
+  alwaysOpen = false,
+  iconSize = 36,
 }: {
   user: Pick<AuthUser, "id" | "email" | "avatarUrl">;
   value: AvatarPreference;
   onChange: (next: AvatarPreference) => void;
+  alwaysOpen?: boolean;
+  iconSize?: number;
 }) {
-  const [expanded, setExpanded] = useState(false);
+  const [expanded, setExpanded] = useState(alwaysOpen);
   const [activePack, setActivePack] = useState<AvatarPack>(() =>
     packOfAvatar(value.avatarId),
   );
   const hasOauthPhoto = Boolean(user.avatarUrl);
   const showingOauthPhoto = hasOauthPhoto && value.useOauthAvatar;
+  const drawerVisible = alwaysOpen || expanded;
 
   const packAvatars = useMemo(
     () => ALL_AVATARS.filter((item) => item.pack === activePack),
@@ -82,11 +87,17 @@ export function AvatarPicker({
   }
 
   return (
-    <fieldset className="field-fieldset avatar-fieldset">
-      <legend>Profile avatar</legend>
+    <div className={`avatar-picker${alwaysOpen ? " is-full-page" : ""}`}>
       <div className="avatar-summary-row">
-        <div className="avatar-preview-frame">
-          <UserAvatar user={user} avatar={value} size={46} interactive />
+        <div
+          className={`avatar-preview-frame${alwaysOpen ? " is-large" : ""}`}
+        >
+          <UserAvatar
+            user={user}
+            avatar={value}
+            size={alwaysOpen ? 60 : 46}
+            interactive
+          />
         </div>
         <div className="avatar-summary-meta">
           <span className="avatar-summary-title">
@@ -100,47 +111,48 @@ export function AvatarPicker({
               : "Winkfold icon · saved to your profile"}
           </span>
         </div>
-      </div>
-
-      <div className="avatar-action-row">
-        {hasOauthPhoto && (
+        <div className="avatar-action-row">
+          {hasOauthPhoto && (
+            <button
+              type="button"
+              className={`toggle-chip${showingOauthPhoto ? " is-active" : ""}`}
+              aria-pressed={showingOauthPhoto}
+              onClick={() =>
+                onChange({
+                  avatarId: value.avatarId,
+                  useOauthAvatar: true,
+                })
+              }
+            >
+              Use account photo
+            </button>
+          )}
+          {!alwaysOpen && (
+            <button
+              type="button"
+              className={`toggle-chip${expanded ? " is-active" : ""}`}
+              aria-expanded={expanded}
+              onClick={() => {
+                if (!expanded) setActivePack(packOfAvatar(value.avatarId));
+                setExpanded((prev) => !prev);
+              }}
+            >
+              {expanded ? "Hide icons" : "Choose icon"}
+            </button>
+          )}
           <button
             type="button"
-            className={`toggle-chip${showingOauthPhoto ? " is-active" : ""}`}
-            aria-pressed={showingOauthPhoto}
-            onClick={() =>
-              onChange({
-                avatarId: value.avatarId,
-                useOauthAvatar: true,
-              })
-            }
+            className="toggle-chip avatar-shuffle-btn"
+            onClick={handleShuffle}
           >
-            Use account photo
+            <RefreshIcon size={12} />
+            <span>Shuffle</span>
           </button>
-        )}
-        <button
-          type="button"
-          className={`toggle-chip${expanded ? " is-active" : ""}`}
-          aria-expanded={expanded}
-          onClick={() => {
-            if (!expanded) setActivePack(packOfAvatar(value.avatarId));
-            setExpanded((prev) => !prev);
-          }}
-        >
-          {expanded ? "Hide icons" : "Choose icon"}
-        </button>
-        <button
-          type="button"
-          className="toggle-chip avatar-shuffle-btn"
-          onClick={handleShuffle}
-        >
-          <RefreshIcon size={12} />
-          <span>Shuffle</span>
-        </button>
+        </div>
       </div>
 
-      {expanded && (
-        <div className="avatar-drawer">
+      {drawerVisible && (
+        <div className={`avatar-drawer${alwaysOpen ? " is-full-page" : ""}`}>
           <div
             className="avatar-pack-tabs"
             role="tablist"
@@ -159,7 +171,11 @@ export function AvatarPicker({
               </button>
             ))}
           </div>
-          <div className="avatar-grid" role="listbox" aria-label="Choose icon">
+          <div
+            className={`avatar-grid${alwaysOpen ? " is-full-page" : ""}`}
+            role="listbox"
+            aria-label="Choose icon"
+          >
             {packAvatars.map((item) => {
               const selected =
                 !showingOauthPhoto && value.avatarId === item.id;
@@ -181,7 +197,7 @@ export function AvatarPicker({
                 >
                   <Avatar
                     avatar={item.id as AvatarId}
-                    size={36}
+                    size={iconSize}
                     shape="circle"
                     motion="hover"
                     aria-hidden="true"
@@ -192,6 +208,6 @@ export function AvatarPicker({
           </div>
         </div>
       )}
-    </fieldset>
+    </div>
   );
 }

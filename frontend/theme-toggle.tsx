@@ -39,6 +39,29 @@ export function toggleTheme() {
   listeners.forEach((listener) => listener());
 }
 
+export function toggleThemeWithTransition(x: number, y: number) {
+  const root = document.documentElement;
+  const radius = rippleRadius(x, y, window.innerWidth, window.innerHeight);
+  root.style.setProperty("--theme-transition-x", `${x}px`);
+  root.style.setProperty("--theme-transition-y", `${y}px`);
+  root.style.setProperty("--theme-transition-radius", `${radius}px`);
+
+  const startViewTransition = (
+    document as Document & {
+      startViewTransition?: (callback: () => void) => unknown;
+    }
+  ).startViewTransition;
+  if (
+    window.matchMedia("(prefers-reduced-motion: reduce)").matches ||
+    typeof startViewTransition !== "function"
+  ) {
+    toggleTheme();
+    return;
+  }
+
+  startViewTransition.call(document, toggleTheme);
+}
+
 export function rippleRadius(
   x: number,
   y: number,
@@ -55,21 +78,7 @@ function handleToggle(event: MouseEvent<HTMLButtonElement>) {
     x = rect.left + rect.width / 2;
     y = rect.top + rect.height / 2;
   }
-  toggleTheme();
-
-  // Keep a single wave outside any clipped or blurred header.
-  document.querySelector(".theme-ripple")?.remove();
-  if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-
-  const wave = document.createElement("div");
-  wave.className = "theme-ripple";
-  wave.setAttribute("aria-hidden", "true");
-  wave.style.setProperty("--origin", `${x}px ${y}px`);
-  const radius = rippleRadius(x, y, window.innerWidth, window.innerHeight);
-  wave.style.setProperty("--reach", `${radius}px`);
-  wave.addEventListener("animationend", () => wave.remove());
-  wave.addEventListener("animationcancel", () => wave.remove());
-  document.body.append(wave);
+  toggleThemeWithTransition(x, y);
 }
 
 export function ThemeToggle() {
