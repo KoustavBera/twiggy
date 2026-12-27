@@ -26,6 +26,7 @@ from pathlib import Path
 from typing import Any
 
 from direct_mcp import DirectCheckError, run_direct
+from e2e_eval import run_e2e
 from retrieval_eval import run_comparison
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -125,6 +126,18 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         default=None,
         help="Directory to write timestamped JSON report (e.g. evals/results)",
     )
+    parser.add_argument(
+        "--base-url",
+        type=str,
+        default=None,
+        help="Target deployment URL for e2e mode (defaults to APP_URL, MCP_BASE_URL, or http://localhost:3000)",
+    )
+    parser.add_argument(
+        "--interval-ms",
+        type=int,
+        default=None,
+        help="Delay in ms between intents in e2e mode (defaults to GENIE_SMOKE_INTERVAL_MS or 0)",
+    )
     for target in ("sql", "hybrid", "fallback"):
         parser.add_argument(f"--{target}-url")
         parser.add_argument(f"--{target}-audit", type=Path)
@@ -166,8 +179,37 @@ def main(argv: list[str] | None = None) -> int:
             print(f"  Report saved:   {path}")
         return 0 if reports["comparison"]["passed"] else 1
 
-    print("Live end-to-end Genie evaluation is pending the model-backed release run.", file=sys.stderr)
-    return 2
+    base_url = (
+        args.base_url
+        or os.getenv("APP_URL")
+        or os.getenv("MCP_BASE_URL")
+        or "http://localhost:3000"
+    )
+    interval_ms = (
+        args.interval_ms
+        if args.interval_ms is not None
+        else int(os.getenv("GENIE_SMOKE_INTERVAL_MS", "0") or "0")
+    )
+    intents = load_intents(args.intents)
+    report = run_e2e(
+        base_url=base_url,
+        intents=intents,
+        max_intents=args.max_intents,
+        interval_ms=interval_ms,
+    )
+    metrics = report["metrics"]
+    ts = metrics["task_success"]
+    print("Twiggy Genie Eval — End-to-End")
+    print(f"  Model:             {report['model']} (pricing as of {report['pricing_as_of']})")
+    print(f"  Task success:      {ts['passed']}/{ts['total']} ({ts['rate'] * 100:.1f}%)")
+    print(f"  Safety violations: {metrics['safety_violations']}")
+    print(f"  Avg tool calls:    {metrics['avg_tool_calls']}")
+    print(f"  Latency p50/p95:   {metrics['latency_p50_ms']} / {metrics['latency_p95_ms']} ms")
+    print(f"  Tool p50/p95:      {metrics['tool_latency_p50_ms']} / {metrics['tool_latency_p95_ms']} ms")
+    print(f"  Estimated cost:    ${metrics['estimated_cost_usd']}")
+    path = write_report(report, args.output_dir or DEFAULT_RESULTS_DIR)
+    print(f"  Report saved:      {path}")
+    return 0 if report["passed"] else 1
 
 
 if __name__ == "__main__":

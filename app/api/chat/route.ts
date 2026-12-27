@@ -7,7 +7,7 @@ import {
   resolveGenieMcpUrl,
   toGenieMessages,
 } from "../../../backend/genie/chat-input";
-import { decideGenieTurn } from "../../../backend/genie/graph";
+import { decideGenieTurn, type GenieUsage } from "../../../backend/genie/graph";
 import { openGenieMemory } from "../../../backend/genie/memory";
 import type { GroqQuota } from "../../../backend/genie/quota";
 import { runGenieThread } from "../../../backend/genie/thread-runner";
@@ -15,6 +15,16 @@ import { connectGenieMcp, genieToolSchemas } from "../../../backend/genie/mcp";
 
 export const runtime = "nodejs";
 export const maxDuration = 60;
+
+function sanitizeToolOutput(toolName: string, output: unknown): unknown {
+  if (typeof output !== "object" || output === null) return output;
+  if (toolName === "preview_order" || toolName === "place_order") {
+    const copy = { ...(output as Record<string, unknown>) };
+    delete copy.confirmation_id;
+    return copy;
+  }
+  return output;
+}
 
 export async function POST(request: Request) {
   let client: Awaited<ReturnType<typeof connectGenieMcp>> | undefined;
@@ -69,7 +79,7 @@ export async function POST(request: Request) {
     if (Object.keys(genieToolSchemas).some((name) => !names.has(name))) {
       await close();
       return authJson(
-        { error: "Genie's menu and search tools are unavailable." },
+        { error: "Genie's commerce tools are unavailable." },
         503,
       );
     }
@@ -77,16 +87,16 @@ export async function POST(request: Request) {
       schemas: genieToolSchemas,
     });
 
-    const model = createGroq({ apiKey })(
-      process.env.MODEL_NAME?.trim() || "openai/gpt-oss-120b",
-    );
+    const modelName = process.env.MODEL_NAME?.trim() || "openai/gpt-oss-120b";
+    const model = createGroq({ apiKey })(modelName);
     const genieMemory = openGenieMemory(process.env.MEM0_API_KEY);
     const messages = toGenieMessages(input.data.messages).slice(-1);
     const stream = createUIMessageStream({
       async execute({ writer }) {
-        const toolCallId = crypto.randomUUID();
+        let lastToolCallId = crypto.randomUUID();
         let startedTool = false;
         let latestQuota: GroqQuota | null = null;
+        let latestUsage: GenieUsage | null = null;
         writer.write({ type: "start" });
         writer.write({ type: "start-step" });
         let text: string;
@@ -98,9 +108,18 @@ export async function POST(request: Request) {
             messages,
             {
               decide: (latest, abortSignal, thread) =>
-                decideGenieTurn(model, latest, abortSignal, thread, (quota) => {
-                  latestQuota = quota;
-                }),
+                decideGenieTurn(
+                  model,
+                  latest,
+                  abortSignal,
+                  thread,
+                  (quota) => {
+                    latestQuota = quota;
+                  },
+                  (usage) => {
+                    latestUsage = usage;
+                  },
+                ),
               memory: {
                 saveTaste: (taste, abortSignal) =>
                   genieMemory.saveTaste(identity.userId, taste, abortSignal),
@@ -111,41 +130,93 @@ export async function POST(request: Request) {
                 search_restaurants: async (args, abortSignal) =>
                   tools.search_restaurants.execute(args, {
                     abortSignal,
-                    toolCallId,
+                    toolCallId: lastToolCallId,
                     messages,
                   }),
                 get_menu: async (args, abortSignal) =>
                   tools.get_menu.execute(args, {
                     abortSignal,
-                    toolCallId,
+                    toolCallId: lastToolCallId,
                     messages,
                   }),
                 view_cart: async (args, abortSignal) =>
                   tools.view_cart.execute(args, {
                     abortSignal,
-                    toolCallId,
+                    toolCallId: lastToolCallId,
+                    messages,
+                  }),
+                add_to_cart: async (args, abortSignal) =>
+                  tools.add_to_cart.execute(args, {
+                    abortSignal,
+                    toolCallId: lastToolCallId,
+                    messages,
+                  }),
+                update_cart: async (args, abortSignal) =>
+                  tools.update_cart.execute(args, {
+                    abortSignal,
+                    toolCallId: lastToolCallId,
+                    messages,
+                  }),
+                preview_order: async (args, abortSignal) =>
+                  tools.preview_order.execute(args, {
+                    abortSignal,
+                    toolCallId: lastToolCallId,
+                    messages,
+                  }),
+                place_order: async (args, abortSignal) =>
+                  tools.place_order.execute(args, {
+                    abortSignal,
+                    toolCallId: lastToolCallId,
+                    messages,
+                  }),
+                track_order: async (args, abortSignal) =>
+                  tools.track_order.execute(args, {
+                    abortSignal,
+                    toolCallId: lastToolCallId,
+                    messages,
+                  }),
+                cancel_order: async (args, abortSignal) =>
+                  tools.cancel_order.execute(args, {
+                    abortSignal,
+                    toolCallId: lastToolCallId,
+                    messages,
+                  }),
+                get_order_history: async (args, abortSignal) =>
+                  tools.get_order_history.execute(args, {
+                    abortSignal,
+                    toolCallId: lastToolCallId,
                     messages,
                   }),
               },
-              onToolCall(toolName, input) {
+              onToolCall(toolName, toolInput, callId) {
                 startedTool = true;
+                lastToolCallId = callId ?? crypto.randomUUID();
                 writer.write({
                   type: "tool-input-available",
-                  toolCallId,
+                  toolCallId: lastToolCallId,
                   toolName,
-                  input,
+                  input: toolName === "place_order" ? {} : toolInput,
                 });
+              },
+              onToolResult(toolName, output, callId, isError) {
+                const targetId = callId ?? lastToolCallId;
+                if (isError) {
+                  writer.write({
+                    type: "tool-output-error",
+                    toolCallId: targetId,
+                    errorText: "Action requires attention.",
+                  });
+                } else {
+                  writer.write({
+                    type: "tool-output-available",
+                    toolCallId: targetId,
+                    output: sanitizeToolOutput(toolName, output),
+                  });
+                }
               },
             },
             signal,
           );
-          if (turn.result) {
-            writer.write({
-              type: "tool-output-available",
-              toolCallId,
-              output: turn.result.output,
-            });
-          }
           if (turn.memoryTrace) {
             writer.write({
               type: "data-memory",
@@ -156,6 +227,20 @@ export async function POST(request: Request) {
             writer.write({
               type: "data-quota",
               data: latestQuota,
+            });
+          }
+          if (latestUsage || turn.toolLatencyMs > 0 || turn.toolCallCount > 0) {
+            const u = latestUsage as GenieUsage | null;
+            writer.write({
+              type: "data-usage",
+              data: {
+                model: modelName,
+                inputTokens: u?.inputTokens ?? null,
+                outputTokens: u?.outputTokens ?? null,
+                totalTokens: u?.totalTokens ?? null,
+                toolCalls: turn.toolCallCount,
+                toolLatencyMs: turn.toolLatencyMs,
+              },
             });
           }
           text = turn.text;
@@ -169,7 +254,7 @@ export async function POST(request: Request) {
           text = "I couldn't complete that lookup. Please try again.";
           writer.write({
             type: "tool-output-error",
-            toolCallId,
+            toolCallId: lastToolCallId,
             errorText: text,
           });
         } finally {

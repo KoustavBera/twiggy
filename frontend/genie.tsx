@@ -30,6 +30,7 @@ import {
   fetchSessionCached,
   getCachedChats,
   getCachedSession,
+  invalidateCachedOrders,
   setCachedChats,
   setCachedSession,
   updateCachedSessionProfile,
@@ -147,6 +148,7 @@ function Conversation({
   conversationId,
   initialMessages,
   onComplete,
+  onCartMutated,
   focusSignal,
   prefillRequest,
   onPrefillApplied,
@@ -157,6 +159,7 @@ function Conversation({
   conversationId: string;
   initialMessages: UIMessage[];
   onComplete: () => void;
+  onCartMutated: (placedOrder: boolean) => void;
   focusSignal: number;
   prefillRequest: { text: string; seq: number } | null;
   onPrefillApplied: () => void;
@@ -175,7 +178,24 @@ function Conversation({
       id: conversationId,
       messages: initialMessages,
       transport,
-      onFinish: () => onComplete(),
+      onFinish: ({ message }) => {
+        onComplete();
+        const parts = message.parts ?? [];
+        const mutated = parts.some(
+          (part) =>
+            isToolUIPart(part) &&
+            (getToolName(part) === "add_to_cart" ||
+              getToolName(part) === "update_cart" ||
+              getToolName(part) === "place_order"),
+        );
+        if (mutated) {
+          const placed = parts.some(
+            (part) =>
+              isToolUIPart(part) && getToolName(part) === "place_order",
+          );
+          onCartMutated(placed);
+        }
+      },
       onData(part) {
         if (part.type === "data-quota") {
           const parsed = groqQuotaSchema.safeParse(part.data);
@@ -1209,6 +1229,10 @@ export function Genie() {
           conversationId={conversationId}
           initialMessages={activeMessages}
           onComplete={historyChanged}
+          onCartMutated={(placed) => {
+            if (placed) invalidateCachedOrders();
+            cartPanel.sync();
+          }}
           focusSignal={focusSignal}
           prefillRequest={prefillRequest}
           onPrefillApplied={clearPrefill}

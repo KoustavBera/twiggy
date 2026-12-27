@@ -158,7 +158,15 @@ function DishRow({ dish, onAddToCart }: { dish: SearchDish; onAddToCart?: (dishI
 function ToolIcon({ toolName }: { toolName: string }) {
   if (toolName === "search_restaurants") return <SearchIcon size={13} />;
   if (toolName === "get_menu") return <UtensilsIcon size={13} />;
-  if (toolName === "view_cart") return <CartIcon size={13} />;
+  if (
+    toolName === "view_cart" ||
+    toolName === "add_to_cart" ||
+    toolName === "update_cart" ||
+    toolName === "preview_order" ||
+    toolName === "place_order"
+  ) {
+    return <CartIcon size={13} />;
+  }
   return <SearchIcon size={13} />;
 }
 
@@ -168,24 +176,26 @@ function summarizeTool(
   failed: boolean,
   output: unknown,
 ): string {
-  const baseLabel =
-    toolName === "search_restaurants"
-      ? "Searched restaurants"
-      : toolName === "get_menu"
-        ? "Checked menu"
-        : toolName === "view_cart"
-          ? "Viewed cart"
-          : toolName.replaceAll("_", " ");
+  const labels: Record<string, [string, string]> = {
+    search_restaurants: ["Searched restaurants", "Searching restaurants…"],
+    get_menu: ["Checked menu", "Checking menu…"],
+    view_cart: ["Viewed cart", "Checking cart…"],
+    add_to_cart: ["Added to cart", "Adding to cart…"],
+    update_cart: ["Updated cart", "Updating cart…"],
+    preview_order: ["Previewed order", "Preparing preview…"],
+    place_order: ["Placed order", "Placing order…"],
+    track_order: ["Tracked order", "Checking order status…"],
+    cancel_order: ["Cancelled order", "Cancelling order…"],
+    get_order_history: ["Loaded order history", "Loading order history…"],
+  };
+  const [baseLabel, runningLabel] = labels[toolName] ?? [
+    toolName.replaceAll("_", " "),
+    `Running ${toolName.replaceAll("_", " ").toLowerCase()}…`,
+  ];
 
-  if (failed) return `${baseLabel} · failed`;
+  if (failed) return `${baseLabel} · needs attention`;
   if (state !== "output-available") {
-    return toolName === "search_restaurants"
-      ? "Searching restaurants…"
-      : toolName === "get_menu"
-        ? "Checking menu…"
-        : toolName === "view_cart"
-          ? "Checking cart…"
-          : `Running ${baseLabel.toLowerCase()}…`;
+    return runningLabel;
   }
 
   if (toolName === "search_restaurants") {
@@ -201,13 +211,32 @@ function summarizeTool(
       return `${baseLabel} · ${parsed.restaurant.name}`;
     }
   }
-  if (toolName === "view_cart") {
+  if (
+    toolName === "view_cart" ||
+    toolName === "add_to_cart" ||
+    toolName === "update_cart"
+  ) {
     const parsed = asCartResult(output);
     if (parsed) {
       return parsed.items.length === 0
-        ? "Viewed cart · empty"
-        : `Viewed cart · ₹${parsed.total}`;
+        ? `${baseLabel} · empty`
+        : `${baseLabel} · ₹${parsed.total}`;
     }
+  }
+  if (toolName === "preview_order" && isRecord(output) && typeof output.total === "number") {
+    return `${baseLabel} · ₹${output.total}`;
+  }
+  if (toolName === "place_order" && isRecord(output)) {
+    return output.status === "additional_confirmation_required"
+      ? "Second approval needed"
+      : `${baseLabel} · ₹${output.total}`;
+  }
+  if ((toolName === "track_order" || toolName === "cancel_order") && isRecord(output) && typeof output.status === "string") {
+    return `${baseLabel} · ${output.status.toLowerCase().replaceAll("_", " ")}`;
+  }
+  if (toolName === "get_order_history" && isRecord(output) && Array.isArray(output.orders)) {
+    const n = output.orders.length;
+    return `${baseLabel} · ${n} ${n === 1 ? "order" : "orders"}`;
   }
   return `${baseLabel} · done`;
 }
@@ -245,15 +274,25 @@ export function ToolActivityPill({
       ? asMenuResult(output)
       : null;
   const cartData =
-    toolName === "view_cart" && state === "output-available" && !failed
+    (toolName === "view_cart" ||
+      toolName === "add_to_cart" ||
+      toolName === "update_cart") &&
+    state === "output-available" &&
+    !failed
       ? asCartResult(output)
       : null;
 
   const hasStructured = Boolean(searchData || menuData || cartData);
+  const sanitizedOutput =
+    isRecord(output) && "confirmation_id" in output
+      ? Object.fromEntries(
+          Object.entries(output).filter(([key]) => key !== "confirmation_id"),
+        )
+      : output;
   const rawPayload =
     toolName === "search_restaurants"
-      ? { filters: searchTrace(input), results: output }
-      : output;
+      ? { filters: searchTrace(input), results: sanitizedOutput }
+      : sanitizedOutput;
 
   return (
     <div

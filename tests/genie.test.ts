@@ -7,6 +7,15 @@ import {
 } from "../backend/genie/chat-input";
 
 const conversationId = "30aa2250-3bf0-42bf-a389-a034da18df87";
+const unusedOrderTools = {
+  add_to_cart: async () => assert.fail("Unexpected add_to_cart"),
+  update_cart: async () => assert.fail("Unexpected update_cart"),
+  preview_order: async () => assert.fail("Unexpected preview_order"),
+  place_order: async () => assert.fail("Unexpected place_order"),
+  track_order: async () => assert.fail("Unexpected track_order"),
+  cancel_order: async () => assert.fail("Unexpected cancel_order"),
+  get_order_history: async () => assert.fail("Unexpected get_order_history"),
+};
 
 test("requires a UUID for the chat thread and rejects client-supplied state", () => {
   const messages = [{ role: "user", parts: [{ type: "text", text: "Hi" }] }];
@@ -187,6 +196,7 @@ test("Genie grounds its reply in one read and never presents a failed read as em
       },
       get_menu: async () => assert.fail("Unexpected menu read"),
       view_cart: async () => assert.fail("Unexpected cart read"),
+      ...unusedOrderTools,
     },
   };
   const { text } = await runGenieTurn(messages, runtime, signal);
@@ -242,6 +252,7 @@ test("Genie requires a budget decision and forwards the cap to MCP", async () =>
     },
     get_menu: async () => assert.fail("Unexpected menu read"),
     view_cart: async () => assert.fail("Unexpected cart read"),
+    ...unusedOrderTools,
   };
   await assert.rejects(
     runGenieTurn(messages, { decide: async () => action, tools }, signal),
@@ -277,6 +288,7 @@ test("an unrestricted diet cannot be used in place of an exact dish type", async
     },
     get_menu: async () => assert.fail("Unexpected menu read"),
     view_cart: async () => assert.fail("Unexpected cart read"),
+    ...unusedOrderTools,
   };
   const signal = new AbortController().signal;
   await assert.rejects(
@@ -325,6 +337,7 @@ test("Genie omits heat and taste that appeared only in assistant history", async
         },
         get_menu: async () => assert.fail("Unexpected menu read"),
         view_cart: async () => assert.fail("Unexpected cart read"),
+        ...unusedOrderTools,
       },
     },
     new AbortController().signal,
@@ -375,6 +388,7 @@ test("checkpoints retain only compact thread state and resolve a displayed dish 
       };
     },
     view_cart: async () => assert.fail("Unexpected cart read"),
+    ...unusedOrderTools,
   };
   await run(
     [
@@ -581,6 +595,7 @@ test("Genie handles save, rejection, recall, override, refinement skip and outag
     },
     get_menu: async () => assert.fail("Unexpected menu read"),
     view_cart: async () => assert.fail("Unexpected cart read"),
+    ...unusedOrderTools,
   };
   const memory = {
     saveTaste: async () => {
@@ -860,6 +875,7 @@ test("Option A presentation greets warmly, explains capabilities, diversifies re
     }),
     get_menu: async () => assert.fail("Unexpected menu read"),
     view_cart: async () => assert.fail("Unexpected cart read"),
+    ...unusedOrderTools,
   };
 
   // Greeting is friendly, not "Got it."

@@ -303,6 +303,7 @@ export function useCartPanel(
       setOpen(false);
     },
     refresh: () => void refreshCart(true),
+    sync: () => void refreshCart(false),
     trackOrder: (orderId: string) =>
       void run({ name: "track_order", args: { order_id: orderId } }),
     setQuantity: (dishId: string, quantity: number) =>

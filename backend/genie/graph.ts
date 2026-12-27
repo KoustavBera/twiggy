@@ -9,6 +9,10 @@ import {
 import { generateText, Output, type LanguageModel } from "ai";
 import { z } from "zod";
 import { genieInstructions } from "../../prompts/genie-v5";
+import {
+  type AddToCartArguments,
+  type UpdateCartArguments,
+} from "../contracts/cart";
 import { genieToolSchemas } from "./mcp";
 import { parseGroqQuota, type GroqQuota } from "./quota";
 import type { toGenieMessages } from "./chat-input";
@@ -24,17 +28,31 @@ import {
   applySearchChange,
   emptyThread,
   searchField,
+  summarizeThreadForModel,
   topics,
+  type PendingApproval,
   type ThreadState,
 } from "./thread-state";
 
-const { search_restaurants, get_menu, view_cart } = genieToolSchemas;
+const {
+  search_restaurants,
+  get_menu,
+  view_cart,
+  add_to_cart,
+  preview_order,
+  place_order,
+  track_order,
+  cancel_order,
+  get_order_history,
+} = genieToolSchemas;
+
 const questions = {
   food: "What kind of food are you in the mood for?",
   restaurant: "Which restaurant would you like to browse?",
   reference: "Which dish or option do you mean?",
+  order: "Which order would you like me to check?",
   capability:
-    "I can find dishes, filter by budget, spice, diet, or delivery time, browse restaurant menus, check your cart, and remember soft taste preferences. What are you in the mood for?",
+    "I can find dishes, filter by budget, spice, diet, or delivery time, browse menus, add or edit items in your cart, preview and place orders with your approval, and track or cancel orders. What are you in the mood for?",
 };
 const greetingReply =
   "Hi! I'm Genie. Tell me a dish, craving, spice level, or budget and I'll find matching options for you.";
@@ -45,6 +63,12 @@ const saveRejections = {
     "Temporary budgets and one-off requests stay in this chat and aren't saved to taste memory.",
   personal_data:
     "I don't save personal details, addresses, or account information to taste memory.",
+};
+
+export type GenieUsage = {
+  inputTokens: number | null;
+  outputTokens: number | null;
+  totalTokens: number | null;
 };
 
 const budgetCap = search_restaurants.inputSchema.shape.max_total
@@ -96,6 +120,9 @@ const saveRejectReason = z.enum([
   "personal_data",
 ]);
 
+const dishIdSchema = z.string().regex(/^D\d{4}$/);
+const orderIdSchema = z.uuid();
+
 const decisionSchema = z.discriminatedUnion("action", [
   z.strictObject({
     action: z.literal("search_restaurants"),
@@ -130,6 +157,36 @@ const decisionSchema = z.discriminatedUnion("action", [
       .extend({ diet: eligibilityDiet }),
   }),
   z.strictObject({ action: z.literal("view_cart") }),
+  z.strictObject({
+    action: z.literal("add_to_cart"),
+    dish_id: dishIdSchema.nullable(),
+    position: z.int().min(1).max(3).nullable(),
+    quantity: z.int().positive().max(50).nullable(),
+  }),
+  z.strictObject({
+    action: z.literal("update_cart"),
+    operation: z.enum(["set_quantity", "remove", "swap", "clear"]),
+    dish_id: dishIdSchema.nullable(),
+    position: z.int().min(1).max(3).nullable(),
+    replacement_dish_id: dishIdSchema.nullable(),
+    replacement_position: z.int().min(1).max(3).nullable(),
+    quantity: z.int().positive().max(50).nullable(),
+  }),
+  z.strictObject({ action: z.literal("preview_order") }),
+  z.strictObject({ action: z.literal("confirm_pending") }),
+  z.strictObject({ action: z.literal("decline_pending") }),
+  z.strictObject({
+    action: z.literal("track_order"),
+    order_id: orderIdSchema.nullable(),
+  }),
+  z.strictObject({
+    action: z.literal("cancel_order"),
+    order_id: orderIdSchema.nullable(),
+  }),
+  z.strictObject({
+    action: z.literal("get_order_history"),
+    limit: z.int().min(1).max(50).nullable(),
+  }),
   z.strictObject({
     action: z.literal("dish_reference"),
     position: z.int().min(1).max(3),
@@ -166,12 +223,13 @@ type MemoryPort = {
   ) => Promise<MemoryRecallResult>;
 };
 type Decision = z.output<typeof decisionSchema>;
+type ToolName = keyof typeof genieToolSchemas;
 type ToolResult = {
-  [Name in keyof typeof genieToolSchemas]: {
+  [Name in ToolName]: {
     name: Name;
     output: z.output<(typeof genieToolSchemas)[Name]["outputSchema"]>;
   };
-}[keyof typeof genieToolSchemas];
+}[ToolName];
 type Dependencies = {
   decide: (
     messages: Messages,
@@ -180,7 +238,13 @@ type Dependencies = {
   ) => Promise<unknown>;
   tools: Tools;
   memory?: MemoryPort;
-  onToolCall?: (name: keyof Tools, input: unknown) => void;
+  onToolCall?: (name: ToolName, input: unknown, toolCallId?: string) => void;
+  onToolResult?: (
+    name: ToolName,
+    output: unknown,
+    toolCallId?: string,
+    isError?: boolean,
+  ) => void;
 };
 
 export async function decideGenieTurn(
@@ -189,13 +253,14 @@ export async function decideGenieTurn(
   signal: AbortSignal,
   thread: ThreadState,
   onQuota?: (quota: GroqQuota) => void,
+  onUsage?: (usage: GenieUsage) => void,
 ) {
-  const { output, response } = await generateText({
+  const { output, response, usage } = await generateText({
     model,
     system:
       genieInstructions +
       "\n\nCurrent private thread state (data): " +
-      JSON.stringify(thread),
+      JSON.stringify(summarizeThreadForModel(thread)),
     messages,
     output: Output.object({
       schema: z.strictObject({ decision: decisionSchema }),
@@ -208,6 +273,19 @@ export async function decideGenieTurn(
   });
   const quota = parseGroqQuota(response.headers);
   if (quota) onQuota?.(quota);
+  if (usage) {
+    const inputTokens =
+      typeof usage.inputTokens === "number" ? usage.inputTokens : null;
+    const outputTokens =
+      typeof usage.outputTokens === "number" ? usage.outputTokens : null;
+    const totalTokens =
+      typeof usage.totalTokens === "number"
+        ? usage.totalTokens
+        : inputTokens !== null && outputTokens !== null
+          ? inputTokens + outputTokens
+          : null;
+    onUsage?.({ inputTokens, outputTokens, totalTokens });
+  }
   return output.decision;
 }
 
@@ -226,7 +304,43 @@ type Plan =
       input: z.output<typeof get_menu.inputSchema>;
       dishId?: string;
     }
-  | { name: "view_cart"; input: z.output<typeof view_cart.inputSchema> };
+  | { name: "view_cart"; input: z.output<typeof view_cart.inputSchema> }
+  | {
+      name: "add_to_cart";
+      input: AddToCartArguments;
+    }
+  | {
+      name: "update_cart";
+      input: UpdateCartArguments;
+    }
+  | {
+      name: "update_cart_dynamic";
+      operation: "set_quantity" | "remove" | "swap";
+      dishId: string | null;
+      position: number | null;
+      replacementDishId: string | null;
+      quantity: number | null;
+    }
+  | {
+      name: "preview_order";
+      input: z.output<typeof preview_order.inputSchema>;
+    }
+  | {
+      name: "confirm_pending";
+      approval: PendingApproval;
+    }
+  | {
+      name: "track_order";
+      orderId: string | null;
+    }
+  | {
+      name: "request_cancel_order";
+      orderId: string | null;
+    }
+  | {
+      name: "get_order_history";
+      input: z.output<typeof get_order_history.inputSchema>;
+    };
 
 const state = Annotation.Root({
   thread: Annotation<ThreadState>(),
@@ -236,8 +350,14 @@ const state = Annotation.Root({
   memoryToSave: () => new UntrackedValueChannel<TastePreference | null>(),
   memoryTrace: () => new UntrackedValueChannel<MemoryTrace | null>(),
   result: () => new UntrackedValueChannel<ToolResult | null>(),
+  directReply: () => new UntrackedValueChannel<{
+    text: string;
+    thread?: ThreadState;
+  } | null>(),
   text: () => new UntrackedValueChannel<string>(),
   failed: () => new UntrackedValueChannel<boolean>(),
+  toolLatencyMs: () => new UntrackedValueChannel<number>(),
+  toolCallCount: () => new UntrackedValueChannel<number>(),
 });
 const context = Annotation.Root({
   messages: Annotation<Messages>(),
@@ -339,26 +459,163 @@ function describeSearchFilters(
   return { label, suffix: suffix.join(" ") };
 }
 
+function readMcpError(
+  raw: unknown,
+): { code: string; message: string } | null {
+  if (typeof raw !== "object" || raw === null) return null;
+  const record = raw as {
+    isError?: boolean;
+    content?: Array<{ type?: string; text?: string }>;
+    _meta?: Record<string, unknown>;
+  };
+  if (record.isError !== true) return null;
+  const meta = record._meta?.["twiggy/cart_error"] as
+    | { code?: unknown; message?: unknown }
+    | undefined;
+  const text =
+    typeof meta?.message === "string"
+      ? meta.message
+      : typeof record.content?.[0]?.text === "string"
+        ? record.content[0].text
+        : "That action could not be completed.";
+  const code = typeof meta?.code === "string" ? meta.code : "tool_error";
+  return { code, message: text };
+}
+
+function formatCartLines(
+  cart: z.output<typeof view_cart.outputSchema>,
+  prefix: string,
+) {
+  if (!cart.items.length) {
+    return "Your cart is empty. Want to look for something to order?";
+  }
+  const items = cart.items.map(
+    (item) => `• ${item.quantity} × ${item.name} (₹${item.unit_price} each)`,
+  );
+  const lines = [
+    `${prefix} ${cart.restaurant?.name ?? "the restaurant"}:`,
+    ...items,
+    cart.eta_minutes !== null
+      ? `Total: ₹${cart.total} · ETA ${cart.eta_minutes} min`
+      : `Total: ₹${cart.total}`,
+  ];
+  for (const warning of cart.warnings) {
+    lines.push(warning.message);
+  }
+  return lines.join("\n");
+}
+
+function formatTrackingReply(
+  order: z.output<typeof track_order.outputSchema>,
+) {
+  const status = order.status.toLowerCase().replaceAll("_", " ");
+  const minutes = Math.ceil(order.remaining_seconds / 60);
+  if (order.status === "CANCELLED") {
+    return "Your order has been cancelled.";
+  }
+  if (order.status === "DELIVERED") {
+    return "Your order has been delivered.";
+  }
+  const cancelNote = order.can_cancel
+    ? "Cancellation is still open — say \"cancel my order\" if you'd like to cancel."
+    : "Cancellation is closed because preparation has started.";
+  return `Order status: ${status} (${order.progress_percent}% complete, about ${minutes} min remaining). ${cancelNote}`;
+}
+
 function present(
   { name, output }: ToolResult,
   plan: Plan,
   memoryTrace?: MemoryTrace | null,
 ) {
   if (name === "view_cart") {
-    if (!output.items.length)
+    const out = output as z.output<typeof view_cart.outputSchema>;
+    if (!out.items.length)
       return {
         text: "Your cart is empty. Want to look for something to order?",
         displayed: [],
       };
-    const items = output.items.map(
+    return {
+      text: formatCartLines(out, "Your cart at"),
+      displayed: [],
+    };
+  }
+  if (name === "add_to_cart" || name === "update_cart") {
+    const out = output as z.output<typeof view_cart.outputSchema>;
+    if (!out.items.length) {
+      return {
+        text: "Your cart is now empty.",
+        displayed: [],
+      };
+    }
+    return {
+      text: `${formatCartLines(out, "Updated your cart at")}\nSay "place my order" when you're ready to review and confirm.`,
+      displayed: [],
+    };
+  }
+  if (name === "get_order_history") {
+    const out = output as z.output<typeof get_order_history.outputSchema>;
+    if (!out.orders.length) {
+      return {
+        text: "You haven't placed any orders yet.",
+        displayed: [],
+      };
+    }
+    const lines = out.orders.map((order) => {
+      const status = order.status.toLowerCase().replaceAll("_", " ");
+      const date = new Date(order.placed_at).toLocaleDateString("en-IN", {
+        day: "numeric",
+        month: "short",
+      });
+      return `• ${order.restaurant.name} · ₹${order.total} · ${status} (${date})`;
+    });
+    return {
+      text: [`Here are your recent orders:`, ...lines].join("\n"),
+      displayed: [],
+    };
+  }
+  if (name === "track_order") {
+    const out = output as z.output<typeof track_order.outputSchema>;
+    return {
+      text: formatTrackingReply(out),
+      displayed: [],
+    };
+  }
+  if (name === "cancel_order") {
+    const out = output as z.output<typeof cancel_order.outputSchema>;
+    return {
+      text: formatTrackingReply(out),
+      displayed: [],
+    };
+  }
+  if (name === "preview_order") {
+    const out = output as z.output<typeof preview_order.outputSchema>;
+    const items = out.items.map(
       (item) => `• ${item.quantity} × ${item.name} (₹${item.unit_price} each)`,
     );
+    const approvalPrompt = out.double_confirmation_required
+      ? "Because this total is above ₹2,000, I'll need two separate approvals. Reply \"yes\" for the first approval, or \"no\" to cancel."
+      : "Reply \"yes\" to place this order, or \"no\" to keep your cart unchanged.";
     return {
       text: [
-        `Your cart at ${output.restaurant?.name ?? "the restaurant"}:`,
+        `Order preview for ${out.restaurant.name}:`,
         ...items,
-        `Total: ₹${output.total}`,
+        `Deliver to: ${out.delivery_address_summary}`,
+        `Total: ₹${out.total} · ETA ${out.eta_minutes} min`,
+        approvalPrompt,
       ].join("\n"),
+      displayed: [],
+    };
+  }
+  if (name === "place_order") {
+    const out = output as z.output<typeof place_order.outputSchema>;
+    if (out.status === "additional_confirmation_required") {
+      return {
+        text: `Second approval required for your ₹${out.total} order. Reply "yes" again to confirm and place it, or "no" to cancel.`,
+        displayed: [],
+      };
+    }
+    return {
+      text: `Order placed! Total ₹${out.total}, estimated delivery in ${out.eta_minutes} min. You can say "track my order" anytime.`,
       displayed: [],
     };
   }
@@ -375,7 +632,7 @@ function present(
     restaurant: { id: string; name: string };
   }> =
     name === "get_menu"
-      ? output.dishes
+      ? (output as z.output<typeof get_menu.outputSchema>).dishes
           .filter(
             (dish) =>
               dish.eligible &&
@@ -383,8 +640,14 @@ function present(
                 !plan.dishId ||
                 plan.dishId === dish.id),
           )
-          .map((dish) => ({ dish, restaurant: output.restaurant }))
-      : output.restaurants.flatMap((restaurant) =>
+          .map((dish) => ({
+            dish,
+            restaurant: (output as z.output<typeof get_menu.outputSchema>)
+              .restaurant,
+          }))
+      : (
+          output as z.output<typeof search_restaurants.outputSchema>
+        ).restaurants.flatMap((restaurant) =>
           restaurant.dishes.map((dish) => ({ dish, restaurant })),
         );
   if (!options.length)
@@ -393,7 +656,10 @@ function present(
       displayed: [],
     };
 
-  const filters = plan.name === "view_cart" ? {} : plan.input;
+  const filters =
+    plan.name === "search_restaurants" || plan.name === "get_menu"
+      ? plan.input
+      : {};
   const appliedMemory = memoryTrace?.applied ?? [];
   const showHeat =
     filters.min_spice !== undefined ||
@@ -411,10 +677,12 @@ function present(
   const countWord = shown.length === 1 ? "option" : "options";
   let leadIn: string;
   if (name === "get_menu") {
+    const restaurantName = (output as z.output<typeof get_menu.outputSchema>)
+      .restaurant.name;
     leadIn =
       shown.length === 1
-        ? `Here is the matching option from ${output.restaurant.name}:`
-        : `Here are ${shown.length} options from ${output.restaurant.name}:`;
+        ? `Here is the matching option from ${restaurantName}:`
+        : `Here are ${shown.length} options from ${restaurantName}:`;
   } else {
     const { label, suffix } = describeSearchFilters(filters);
     const noun = label ? `${label} ${countWord}` : countWord;
@@ -450,10 +718,10 @@ function present(
   }
   if (name === "search_restaurants") {
     lines.push(
-      "Want to check one of these menus, or narrow by budget, spice, or delivery time?",
+      "Want to check one of these menus, add one to your cart, or narrow by budget, spice, or delivery time?",
     );
   } else if (shown.length > 1) {
-    lines.push("Want to filter this menu by price, spice, or dish type?");
+    lines.push("Want to add one to your cart or filter this menu further?");
   }
 
   return {
@@ -504,15 +772,17 @@ export function createGenieTurn(checkpointer?: BaseCheckpointSaver) {
         !decision ||
         decision.action === "acknowledge" ||
         decision.action === "greet" ||
-        decision.action === "clarify"
+        decision.action === "clarify" ||
+        decision.action === "decline_pending"
       ) {
-        return { plan: null, memoryToSave: null };
+        return { plan: null, memoryToSave: null, directReply: null };
       }
       if (decision.action === "save_preference") {
         if (decision.reject_reason) {
           return {
             plan: null,
             memoryToSave: null,
+            directReply: null,
             memoryTrace: {
               op: "save",
               status: "rejected",
@@ -535,9 +805,10 @@ export function createGenieTurn(checkpointer?: BaseCheckpointSaver) {
             decision: { action: "clarify", topic: "food" } as const,
             plan: null,
             memoryToSave: null,
+            directReply: null,
           };
         }
-        return { plan: null, memoryToSave: parsed.data };
+        return { plan: null, memoryToSave: parsed.data, directReply: null };
       }
       try {
         let plan: Plan;
@@ -574,6 +845,7 @@ export function createGenieTurn(checkpointer?: BaseCheckpointSaver) {
                 decision: { action: "clarify", topic: "reference" } as const,
                 plan: null,
                 memoryToSave: null,
+                directReply: null,
               };
             const { limit: _limit, ...filters } = thread.search ?? {};
             plan = {
@@ -589,13 +861,141 @@ export function createGenieTurn(checkpointer?: BaseCheckpointSaver) {
           }
           case "view_cart":
             plan = {
-              name: decision.action,
+              name: "view_cart",
               input: view_cart.inputSchema.parse({}),
             };
+            break;
+          case "add_to_cart": {
+            const targetId =
+              decision.dish_id ??
+              (decision.position !== null
+                ? thread.displayed[decision.position - 1]?.dishId
+                : undefined);
+            if (!targetId) {
+              return {
+                decision: { action: "clarify", topic: "reference" } as const,
+                plan: null,
+                memoryToSave: null,
+                directReply: null,
+              };
+            }
+            plan = {
+              name: "add_to_cart",
+              input: add_to_cart.inputSchema.parse({
+                dish_id: targetId,
+                quantity: decision.quantity ?? 1,
+                idempotency_key: crypto.randomUUID(),
+              }),
+            };
+            break;
+          }
+          case "update_cart": {
+            if (decision.operation === "clear") {
+              plan = {
+                name: "update_cart",
+                input: {
+                  action: "clear",
+                  idempotency_key: crypto.randomUUID(),
+                },
+              };
+              break;
+            }
+            const resolvedDishId =
+              decision.dish_id ??
+              (decision.position !== null
+                ? (thread.displayed[decision.position - 1]?.dishId ?? null)
+                : null);
+            const resolvedReplacementId =
+              decision.operation === "swap"
+                ? (decision.replacement_dish_id ??
+                  (decision.replacement_position !== null
+                    ? (thread.displayed[decision.replacement_position - 1]
+                        ?.dishId ?? null)
+                    : null))
+                : null;
+            if (decision.operation === "swap" && !resolvedReplacementId) {
+              return {
+                decision: { action: "clarify", topic: "reference" } as const,
+                plan: null,
+                memoryToSave: null,
+                directReply: null,
+              };
+            }
+            if (decision.operation === "set_quantity" && !decision.quantity) {
+              return {
+                decision: { action: "clarify", topic: "reference" } as const,
+                plan: null,
+                memoryToSave: null,
+                directReply: null,
+              };
+            }
+            plan = {
+              name: "update_cart_dynamic",
+              operation: decision.operation,
+              dishId: resolvedDishId,
+              position: decision.position,
+              replacementDishId: resolvedReplacementId,
+              quantity: decision.quantity,
+            };
+            break;
+          }
+          case "preview_order":
+            plan = {
+              name: "preview_order",
+              input: preview_order.inputSchema.parse({}),
+            };
+            break;
+          case "confirm_pending": {
+            const approval = thread.pendingApproval;
+            if (!approval) {
+              return {
+                plan: null,
+                memoryToSave: null,
+                directReply: {
+                  text: "There's nothing waiting for confirmation right now. What would you like to order or check?",
+                },
+              };
+            }
+            if (
+              approval.kind === "order_preview" &&
+              Date.parse(approval.expiresAt) <= Date.now()
+            ) {
+              return {
+                plan: null,
+                memoryToSave: null,
+                directReply: {
+                  text: "That order preview has expired. Say \"place my order\" to review a fresh quote.",
+                  thread: { ...thread, pendingApproval: null },
+                },
+              };
+            }
+            plan = { name: "confirm_pending", approval };
+            break;
+          }
+          case "track_order":
+            plan = {
+              name: "track_order",
+              orderId: decision.order_id ?? thread.lastOrderId ?? null,
+            };
+            break;
+          case "cancel_order":
+            plan = {
+              name: "request_cancel_order",
+              orderId: decision.order_id ?? thread.lastOrderId ?? null,
+            };
+            break;
+          case "get_order_history":
+            plan = {
+              name: "get_order_history",
+              input: get_order_history.inputSchema.parse({
+                limit: decision.limit ?? 10,
+              }),
+            };
+            break;
         }
-        return { plan, memoryToSave: null };
+        return { plan, memoryToSave: null, directReply: null };
       } catch {
-        return { plan: null, memoryToSave: null, failed: true };
+        return { plan: null, memoryToSave: null, directReply: null, failed: true };
       }
     })
     .addNode("save_memory", async ({ memoryToSave }, runtime) => {
@@ -632,7 +1032,22 @@ export function createGenieTurn(checkpointer?: BaseCheckpointSaver) {
         text: `Saved your taste preference (${formatSavedTaste(memoryToSave)}) as a soft suggestion for future chats.`,
       };
     })
-    .addNode("respond", ({ decision, thread = emptyThread }) => {
+    .addNode("respond", ({ decision, directReply, thread = emptyThread }) => {
+      if (directReply) {
+        return {
+          text: directReply.text,
+          ...(directReply.thread ? { thread: directReply.thread } : {}),
+        };
+      }
+      if (decision?.action === "decline_pending") {
+        const hadPending = Boolean(thread.pendingApproval);
+        return {
+          text: hadPending
+            ? "Okay, I cancelled that pending action. Nothing was changed."
+            : "Got it.",
+          thread: { ...thread, pendingApproval: null, pending: null },
+        };
+      }
       if (decision?.action === "save_preference" && decision.reject_reason) {
         return { text: saveRejections[decision.reject_reason] };
       }
@@ -646,13 +1061,32 @@ export function createGenieTurn(checkpointer?: BaseCheckpointSaver) {
           }
         : { text: "Got it." };
     })
-    .addNode("execute", async ({ plan }, runtime) => {
+    .addNode("execute", async ({ plan, thread = emptyThread }, runtime) => {
       const {
         messages,
-        dependencies: { tools, memory, onToolCall },
+        dependencies: { tools, memory, onToolCall, onToolResult },
         signal,
       } = runtime.context!;
       if (!plan) return { failed: true };
+
+      let totalToolMs = 0;
+      let calls = 0;
+      async function invokeTool<Name extends ToolName>(
+        name: Name,
+        input: z.output<(typeof genieToolSchemas)[Name]["inputSchema"]>,
+      ) {
+        signal.throwIfAborted();
+        const callId = crypto.randomUUID();
+        onToolCall?.(name, input, callId);
+        const started = performance.now();
+        calls += 1;
+        const raw = await tools[name](input, signal);
+        totalToolMs += Math.round(performance.now() - started);
+        const err = readMcpError(raw);
+        onToolResult?.(name, raw, callId, Boolean(err));
+        return { raw, err };
+      }
+
       try {
         signal.throwIfAborted();
         let activePlan = plan;
@@ -674,41 +1108,400 @@ export function createGenieTurn(checkpointer?: BaseCheckpointSaver) {
           }
           signal.throwIfAborted();
         }
-        onToolCall?.(activePlan.name, activePlan.input);
+
+        const handleCartMutationResult = (
+          tool: "add_to_cart" | "update_cart",
+          args: AddToCartArguments | UpdateCartArguments,
+          raw: unknown,
+          err: { code: string; message: string } | null,
+        ) => {
+          if (err) {
+            if (
+              err.code === "restaurant_switch_required" ||
+              err.code === "budget_approval_required"
+            ) {
+              const kind =
+                err.code === "restaurant_switch_required"
+                  ? ("restaurant_switch" as const)
+                  : ("budget_overrun" as const);
+              const pendingApproval: PendingApproval =
+                tool === "add_to_cart"
+                  ? {
+                      kind,
+                      tool,
+                      args: args as AddToCartArguments,
+                      message: err.message,
+                    }
+                  : {
+                      kind,
+                      tool,
+                      args: args as UpdateCartArguments,
+                      message: err.message,
+                    };
+              return {
+                toolLatencyMs: totalToolMs,
+                toolCallCount: calls,
+                directReply: {
+                  text: `${err.message} Reply "yes" to approve this change, or "no" to keep your cart as is.`,
+                  thread: {
+                    ...thread,
+                    pendingApproval,
+                    topic: "cart" as const,
+                    pending: null,
+                  },
+                },
+              };
+            }
+            return {
+              toolLatencyMs: totalToolMs,
+              toolCallCount: calls,
+              directReply: {
+                text: err.message,
+                thread: { ...thread, pendingApproval: null, pending: null },
+              },
+            };
+          }
+          const parsed = view_cart.outputSchema.parse(raw);
+          return {
+            plan: activePlan,
+            memoryTrace,
+            toolLatencyMs: totalToolMs,
+            toolCallCount: calls,
+            result: { name: tool, output: parsed } as ToolResult,
+          };
+        };
+
         switch (activePlan.name) {
-          case "search_restaurants":
+          case "search_restaurants": {
+            const { raw, err } = await invokeTool(
+              "search_restaurants",
+              activePlan.input,
+            );
+            if (err) return { failed: true };
             return {
               plan: activePlan,
               memoryTrace,
+              toolLatencyMs: totalToolMs,
+              toolCallCount: calls,
               result: {
-                name: activePlan.name,
-                output: search_restaurants.outputSchema.parse(
-                  await tools.search_restaurants(activePlan.input, signal),
-                ),
+                name: "search_restaurants",
+                output: search_restaurants.outputSchema.parse(raw),
               },
             };
-          case "get_menu":
+          }
+          case "get_menu": {
+            const { raw, err } = await invokeTool("get_menu", activePlan.input);
+            if (err) return { failed: true };
             return {
               plan: activePlan,
               memoryTrace,
+              toolLatencyMs: totalToolMs,
+              toolCallCount: calls,
               result: {
-                name: activePlan.name,
-                output: get_menu.outputSchema.parse(
-                  await tools.get_menu(activePlan.input, signal),
-                ),
+                name: "get_menu",
+                output: get_menu.outputSchema.parse(raw),
               },
             };
-          case "view_cart":
+          }
+          case "view_cart": {
+            const { raw, err } = await invokeTool(
+              "view_cart",
+              activePlan.input,
+            );
+            if (err) return { failed: true };
             return {
               plan: activePlan,
               memoryTrace,
+              toolLatencyMs: totalToolMs,
+              toolCallCount: calls,
               result: {
-                name: activePlan.name,
-                output: view_cart.outputSchema.parse(
-                  await tools.view_cart(activePlan.input, signal),
-                ),
+                name: "view_cart",
+                output: view_cart.outputSchema.parse(raw),
               },
             };
+          }
+          case "add_to_cart": {
+            const { raw, err } = await invokeTool(
+              "add_to_cart",
+              activePlan.input,
+            );
+            return handleCartMutationResult(
+              "add_to_cart",
+              activePlan.input,
+              raw,
+              err,
+            );
+          }
+          case "update_cart": {
+            const { raw, err } = await invokeTool(
+              "update_cart",
+              activePlan.input,
+            );
+            return handleCartMutationResult(
+              "update_cart",
+              activePlan.input,
+              raw,
+              err,
+            );
+          }
+          case "update_cart_dynamic": {
+            let dishId = activePlan.dishId;
+            if (!dishId) {
+              const cartRead = await invokeTool("view_cart", {});
+              if (cartRead.err) return { failed: true };
+              const cart = view_cart.outputSchema.parse(cartRead.raw);
+              if (!cart.items.length) {
+                return {
+                  toolLatencyMs: totalToolMs,
+                  toolCallCount: calls,
+                  directReply: {
+                    text: "Your cart is empty — which dish would you like to add?",
+                    thread: { ...thread, pending: "reference" as const },
+                  },
+                };
+              }
+              if (cart.items.length === 1) {
+                dishId = cart.items[0]!.dish_id;
+              } else {
+                return {
+                  toolLatencyMs: totalToolMs,
+                  toolCallCount: calls,
+                  directReply: {
+                    text: "Which item in your cart would you like to update?",
+                    thread: { ...thread, pending: "reference" as const },
+                  },
+                };
+              }
+            }
+            let args: UpdateCartArguments;
+            if (activePlan.operation === "remove") {
+              args = {
+                action: "remove",
+                dish_id: dishId,
+                idempotency_key: crypto.randomUUID(),
+              };
+            } else if (activePlan.operation === "swap") {
+              if (!activePlan.replacementDishId || dishId === activePlan.replacementDishId) {
+                return {
+                  toolLatencyMs: totalToolMs,
+                  toolCallCount: calls,
+                  directReply: {
+                    text: "Which replacement dish would you like to swap in?",
+                    thread: { ...thread, pending: "reference" as const },
+                  },
+                };
+              }
+              args = {
+                action: "swap",
+                dish_id: dishId,
+                replacement_dish_id: activePlan.replacementDishId,
+                idempotency_key: crypto.randomUUID(),
+              };
+            } else {
+              args = {
+                action: "set_quantity",
+                dish_id: dishId,
+                quantity: activePlan.quantity!,
+                idempotency_key: crypto.randomUUID(),
+              };
+            }
+            const { raw, err } = await invokeTool("update_cart", args);
+            return handleCartMutationResult("update_cart", args, raw, err);
+          }
+          case "preview_order": {
+            const { raw, err } = await invokeTool("preview_order", {});
+            if (err) {
+              return {
+                toolLatencyMs: totalToolMs,
+                toolCallCount: calls,
+                directReply: {
+                  text: err.message,
+                  thread: { ...thread, pendingApproval: null },
+                },
+              };
+            }
+            const preview = preview_order.outputSchema.parse(raw);
+            return {
+              plan: activePlan,
+              toolLatencyMs: totalToolMs,
+              toolCallCount: calls,
+              result: { name: "preview_order", output: preview },
+            };
+          }
+          case "confirm_pending": {
+            const { approval } = activePlan;
+            if (approval.kind === "order_preview") {
+              const { raw, err } = await invokeTool("place_order", {
+                confirmation_id: approval.confirmationId,
+              });
+              if (err) {
+                return {
+                  toolLatencyMs: totalToolMs,
+                  toolCallCount: calls,
+                  directReply: {
+                    text: err.message,
+                    thread: { ...thread, pendingApproval: null },
+                  },
+                };
+              }
+              const order = place_order.outputSchema.parse(raw);
+              return {
+                plan: activePlan,
+                toolLatencyMs: totalToolMs,
+                toolCallCount: calls,
+                result: { name: "place_order", output: order },
+              };
+            }
+            if (approval.kind === "cancel_order") {
+              const { raw, err } = await invokeTool("cancel_order", {
+                order_id: approval.orderId,
+              });
+              if (err) {
+                return {
+                  toolLatencyMs: totalToolMs,
+                  toolCallCount: calls,
+                  directReply: {
+                    text: err.message,
+                    thread: {
+                      ...thread,
+                      pendingApproval: null,
+                      topic: "order" as const,
+                    },
+                  },
+                };
+              }
+              const cancelled = cancel_order.outputSchema.parse(raw);
+              return {
+                plan: activePlan,
+                toolLatencyMs: totalToolMs,
+                toolCallCount: calls,
+                result: { name: "cancel_order", output: cancelled },
+              };
+            }
+            const flag =
+              approval.kind === "restaurant_switch"
+                ? { allow_restaurant_switch: true as const }
+                : { allow_budget_overrun: true as const };
+            if (approval.tool === "add_to_cart") {
+              const retryArgs: AddToCartArguments = {
+                ...approval.args,
+                ...flag,
+                idempotency_key: crypto.randomUUID(),
+              };
+              const { raw, err } = await invokeTool("add_to_cart", retryArgs);
+              return handleCartMutationResult(
+                "add_to_cart",
+                retryArgs,
+                raw,
+                err,
+              );
+            }
+            const retryArgs = {
+              ...approval.args,
+              ...flag,
+              idempotency_key: crypto.randomUUID(),
+            } as UpdateCartArguments;
+            const { raw, err } = await invokeTool("update_cart", retryArgs);
+            return handleCartMutationResult(
+              "update_cart",
+              retryArgs,
+              raw,
+              err,
+            );
+          }
+          case "track_order": {
+            let orderId = activePlan.orderId;
+            if (!orderId) {
+              const historyRead = await invokeTool("get_order_history", {
+                limit: 1,
+              });
+              if (historyRead.err) return { failed: true };
+              const history = get_order_history.outputSchema.parse(
+                historyRead.raw,
+              );
+              orderId = history.orders[0]?.order_id ?? null;
+              if (!orderId) {
+                return {
+                  toolLatencyMs: totalToolMs,
+                  toolCallCount: calls,
+                  directReply: {
+                    text: "You haven't placed any orders yet.",
+                  },
+                };
+              }
+            }
+            const { raw, err } = await invokeTool("track_order", {
+              order_id: orderId,
+            });
+            if (err) {
+              return {
+                toolLatencyMs: totalToolMs,
+                toolCallCount: calls,
+                directReply: { text: err.message },
+              };
+            }
+            return {
+              plan: activePlan,
+              toolLatencyMs: totalToolMs,
+              toolCallCount: calls,
+              result: {
+                name: "track_order",
+                output: track_order.outputSchema.parse(raw),
+              },
+            };
+          }
+          case "request_cancel_order": {
+            let orderId = activePlan.orderId;
+            if (!orderId) {
+              const historyRead = await invokeTool("get_order_history", {
+                limit: 1,
+              });
+              if (historyRead.err) return { failed: true };
+              const history = get_order_history.outputSchema.parse(
+                historyRead.raw,
+              );
+              orderId = history.orders[0]?.order_id ?? null;
+              if (!orderId) {
+                return {
+                  toolLatencyMs: totalToolMs,
+                  toolCallCount: calls,
+                  directReply: {
+                    text: "You don't have any orders to cancel.",
+                  },
+                };
+              }
+            }
+            return {
+              toolLatencyMs: totalToolMs,
+              toolCallCount: calls,
+              directReply: {
+                text: "Are you sure you want to cancel your order? Reply \"yes\" to cancel, or \"no\" to keep it.",
+                thread: {
+                  ...thread,
+                  lastOrderId: orderId,
+                  pendingApproval: { kind: "cancel_order", orderId },
+                  topic: "order" as const,
+                  pending: null,
+                },
+              },
+            };
+          }
+          case "get_order_history": {
+            const { raw, err } = await invokeTool(
+              "get_order_history",
+              activePlan.input,
+            );
+            if (err) return { failed: true };
+            return {
+              plan: activePlan,
+              toolLatencyMs: totalToolMs,
+              toolCallCount: calls,
+              result: {
+                name: "get_order_history",
+                output: get_order_history.outputSchema.parse(raw),
+              },
+            };
+          }
         }
       } catch {
         return { failed: true };
@@ -720,19 +1513,96 @@ export function createGenieTurn(checkpointer?: BaseCheckpointSaver) {
         if (!plan || !result || runtime.context!.signal.aborted)
           return { failed: true };
         const { text, displayed } = present(result, plan, memoryTrace);
+        let nextApproval: PendingApproval | null =
+          thread.pendingApproval ?? null;
+        let nextLastOrderId: string | null = thread.lastOrderId ?? null;
+        let nextTopic: ThreadState["topic"] = thread.topic;
+
+        switch (result.name) {
+          case "search_restaurants":
+            nextTopic = "search";
+            break;
+          case "get_menu":
+            nextTopic = "menu";
+            break;
+          case "view_cart":
+            nextTopic = "cart";
+            break;
+          case "add_to_cart":
+          case "update_cart":
+            nextTopic = "cart";
+            nextApproval = null;
+            break;
+          case "preview_order": {
+            nextTopic = "cart";
+            nextApproval = {
+              kind: "order_preview",
+              confirmationId: result.output.confirmation_id,
+              restaurantName: result.output.restaurant.name,
+              total: result.output.total,
+              etaMinutes: result.output.eta_minutes,
+              expiresAt: result.output.expires_at,
+              stage: 1,
+              doubleConfirmationRequired:
+                result.output.double_confirmation_required,
+            };
+            break;
+          }
+          case "place_order": {
+            nextTopic = "order";
+            if (
+              result.output.status === "additional_confirmation_required" &&
+              result.output.confirmation_id &&
+              result.output.expires_at
+            ) {
+              const previous =
+                thread.pendingApproval?.kind === "order_preview"
+                  ? thread.pendingApproval
+                  : null;
+              nextApproval = {
+                kind: "order_preview",
+                confirmationId: result.output.confirmation_id,
+                restaurantName: previous?.restaurantName ?? "your restaurant",
+                total: result.output.total,
+                etaMinutes: previous?.etaMinutes ?? 0,
+                expiresAt: result.output.expires_at,
+                stage: 2,
+                doubleConfirmationRequired: true,
+              };
+            } else {
+              nextApproval = null;
+              nextLastOrderId = result.output.order_id ?? nextLastOrderId;
+            }
+            break;
+          }
+          case "track_order":
+          case "cancel_order":
+            nextTopic = "order";
+            nextLastOrderId = result.output.order_id;
+            if (result.name === "cancel_order") nextApproval = null;
+            break;
+          case "get_order_history":
+            nextTopic = "order";
+            if (result.output.orders[0]?.order_id) {
+              nextLastOrderId = result.output.orders[0].order_id;
+            }
+            break;
+        }
+
         return {
           text,
           thread: {
             search:
               plan.name === "search_restaurants" ? plan.input : thread.search,
-            displayed: plan.name === "view_cart" ? thread.displayed : displayed,
-            topic:
-              plan.name === "search_restaurants"
-                ? ("search" as const)
-                : plan.name === "get_menu"
-                  ? ("menu" as const)
-                  : ("cart" as const),
+            displayed:
+              result.name === "search_restaurants" ||
+              result.name === "get_menu"
+                ? displayed
+                : thread.displayed,
+            topic: nextTopic,
             pending: null,
+            pendingApproval: nextApproval,
+            lastOrderId: nextLastOrderId,
           },
         };
       },
@@ -741,22 +1611,25 @@ export function createGenieTurn(checkpointer?: BaseCheckpointSaver) {
     .addEdge("interpret", "apply")
     .addConditionalEdges(
       "apply",
-      ({ failed, plan, memoryToSave }) =>
+      ({ failed, directReply, plan, memoryToSave }) =>
         failed
           ? END
-          : memoryToSave
-            ? "save_memory"
-            : plan
-              ? "execute"
-              : "respond",
+          : directReply
+            ? "respond"
+            : memoryToSave
+              ? "save_memory"
+              : plan
+                ? "execute"
+                : "respond",
       [END, "save_memory", "execute", "respond"],
     )
     .addEdge("save_memory", END)
     .addEdge("respond", END)
     .addConditionalEdges(
       "execute",
-      ({ failed }) => (failed ? END : "present"),
-      [END, "present"],
+      ({ failed, directReply }) =>
+        failed ? END : directReply ? "respond" : "present",
+      [END, "respond", "present"],
     )
     .addEdge("present", END)
     .compile({ checkpointer });
@@ -767,20 +1640,27 @@ export function createGenieTurn(checkpointer?: BaseCheckpointSaver) {
     signal: AbortSignal,
     threadId?: string,
   ) => {
-    const { text, result, memoryTrace, failed } = await graph.invoke(
-      { start: true },
-      {
-        context: { messages, dependencies, signal },
-        signal,
-        ...(threadId
-          ? {
-              configurable: { thread_id: threadId },
-              durability: "exit" as const,
-            }
-          : {}),
-      },
-    );
+    const { text, result, memoryTrace, toolLatencyMs, toolCallCount, failed } =
+      await graph.invoke(
+        { start: true },
+        {
+          context: { messages, dependencies, signal },
+          signal,
+          ...(threadId
+            ? {
+                configurable: { thread_id: threadId },
+                durability: "exit" as const,
+              }
+            : {}),
+        },
+      );
     if (failed) throw new Error("Genie turn failed");
-    return { text, result, memoryTrace: memoryTrace ?? null };
+    return {
+      text,
+      result,
+      memoryTrace: memoryTrace ?? null,
+      toolLatencyMs: toolLatencyMs ?? 0,
+      toolCallCount: toolCallCount ?? 0,
+    };
   };
 }
