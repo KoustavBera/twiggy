@@ -26,6 +26,7 @@ import {
   type TastePreference,
 } from "./memory";
 import {
+  appendRecentTurn,
   applySearchChange,
   emptyThread,
   searchField,
@@ -1153,17 +1154,27 @@ export function createGenieTurn(checkpointer?: BaseCheckpointSaver) {
         return { plan: null, memoryToSave: null, directReply: null, failed: true };
       }
     })
-    .addNode("save_memory", async ({ memoryToSave }, runtime) => {
+    .addNode("save_memory", async ({ memoryToSave, thread = emptyThread }, runtime) => {
       const {
+        messages,
         dependencies: { memory },
         signal,
       } = runtime.context!;
+      const userText = latestUserText(messages);
       if (!memoryToSave) {
+        const text =
+          "I couldn't save that taste preference right now. Please try again later.";
         return {
-          text: "I couldn't save that taste preference right now. Please try again later.",
+          text,
+          thread: {
+            ...thread,
+            recentTurns: appendRecentTurn(thread.recentTurns, userText, text),
+          },
         };
       }
       if (!memory) {
+        const text =
+          "Taste memory is unavailable right now, so I didn't save that preference.";
         return {
           memoryTrace: {
             op: "save",
@@ -1172,50 +1183,116 @@ export function createGenieTurn(checkpointer?: BaseCheckpointSaver) {
             applied: [],
             durationMs: 0,
           },
-          text: "Taste memory is unavailable right now, so I didn't save that preference.",
+          text,
+          thread: {
+            ...thread,
+            recentTurns: appendRecentTurn(thread.recentTurns, userText, text),
+          },
         };
       }
       const saved = await memory.saveTaste(memoryToSave, signal);
       if (!saved.ok) {
+        const text =
+          "I couldn't save that taste preference right now. Please try again later.";
         return {
           memoryTrace: saved.trace,
-          text: "I couldn't save that taste preference right now. Please try again later.",
+          text,
+          thread: {
+            ...thread,
+            recentTurns: appendRecentTurn(thread.recentTurns, userText, text),
+          },
         };
       }
+      const text = `Saved your taste preference (${formatSavedTaste(memoryToSave)}) as a soft suggestion for future chats.`;
       return {
         memoryTrace: saved.trace,
-        text: `Saved your taste preference (${formatSavedTaste(memoryToSave)}) as a soft suggestion for future chats.`,
+        text,
+        thread: {
+          ...thread,
+          recentTurns: appendRecentTurn(thread.recentTurns, userText, text),
+        },
       };
     })
-    .addNode("respond", ({ decision, directReply, thread = emptyThread }) => {
-      if (directReply) {
-        return {
-          text: directReply.text,
-          ...(directReply.thread ? { thread: directReply.thread } : {}),
-        };
-      }
-      if (decision?.action === "decline_pending") {
-        const hadPending = Boolean(thread.pendingApproval);
-        return {
-          text: hadPending
+    .addNode(
+      "respond",
+      ({ decision, directReply, thread = emptyThread }, runtime) => {
+        const userText = latestUserText(runtime.context!.messages);
+        if (directReply) {
+          const base = directReply.thread ?? thread;
+          return {
+            text: directReply.text,
+            thread: {
+              ...base,
+              recentTurns: appendRecentTurn(
+                base.recentTurns,
+                userText,
+                directReply.text,
+              ),
+            },
+          };
+        }
+        if (decision?.action === "decline_pending") {
+          const hadPending = Boolean(thread.pendingApproval);
+          const text = hadPending
             ? "Okay, I cancelled that pending action. Nothing was changed."
-            : "Got it.",
-          thread: { ...thread, pendingApproval: null, pending: null },
+            : "Got it.";
+          return {
+            text,
+            thread: {
+              ...thread,
+              pendingApproval: null,
+              pending: null,
+              recentTurns: appendRecentTurn(thread.recentTurns, userText, text),
+            },
+          };
+        }
+        if (decision?.action === "save_preference" && decision.reject_reason) {
+          const text = saveRejections[decision.reject_reason];
+          return {
+            text,
+            thread: {
+              ...thread,
+              recentTurns: appendRecentTurn(thread.recentTurns, userText, text),
+            },
+          };
+        }
+        if (decision?.action === "greet") {
+          return {
+            text: greetingReply,
+            thread: {
+              ...thread,
+              recentTurns: appendRecentTurn(
+                thread.recentTurns,
+                userText,
+                greetingReply,
+              ),
+            },
+          };
+        }
+        if (decision?.action === "clarify") {
+          const text = questions[decision.topic];
+          return {
+            thread: {
+              ...thread,
+              pending: decision.topic,
+              recentTurns: appendRecentTurn(thread.recentTurns, userText, text),
+            },
+            text,
+          };
+        }
+        return {
+          text: "Got it.",
+          thread: {
+            ...thread,
+            recentTurns: appendRecentTurn(
+              thread.recentTurns,
+              userText,
+              "Got it.",
+            ),
+          },
         };
-      }
-      if (decision?.action === "save_preference" && decision.reject_reason) {
-        return { text: saveRejections[decision.reject_reason] };
-      }
-      if (decision?.action === "greet") {
-        return { text: greetingReply };
-      }
-      return decision?.action === "clarify"
-        ? {
-            thread: { ...thread, pending: decision.topic },
-            text: questions[decision.topic],
-          }
-        : { text: "Got it." };
-    })
+      },
+    )
     .addNode("execute", async ({ plan, thread = emptyThread }, runtime) => {
       const {
         messages,
@@ -2013,6 +2090,11 @@ export function createGenieTurn(checkpointer?: BaseCheckpointSaver) {
             pendingApproval: nextApproval,
             pendingSwapDishId: nextPendingSwapDishId,
             lastOrderId: nextLastOrderId,
+            recentTurns: appendRecentTurn(
+              thread.recentTurns,
+              latestUserText(runtime.context!.messages),
+              text,
+            ),
           },
         };
       },

@@ -1875,3 +1875,28 @@ test("option 1 after find_substitute swaps instead of adding", async () => {
   assert.match(swapped.text, /2 × Masala Dosa \(Special\)/);
   assert.match(swapped.text, /₹686/);
 });
+
+test("recentTurns keeps compact sanitized context capped to 2 exchanges", async () => {
+  const { appendRecentTurn } = await import("../backend/genie/thread-state");
+  let turns = appendRecentTurn(
+    undefined,
+    `Show me menu ${orderId}`,
+    [
+      "Here are 3 options from Chaat Hub 1:",
+      "• Rasmalai · ₹126 · listed allergens: dairy, tree_nut",
+      "Catalogue tags are not a medical guarantee.",
+      "The cart is unchanged. Which option should replace your item?",
+    ].join("\n"),
+  );
+  assert.equal(turns.length, 2);
+  assert.ok(!JSON.stringify(turns).includes(orderId));
+  assert.ok(!JSON.stringify(turns).includes("allergens"));
+  assert.ok(!JSON.stringify(turns).includes("Rasmalai"));
+  assert.match(turns[1]!.text, /Which option should replace your item\?/);
+
+  turns = appendRecentTurn(turns, "1", "Updated your cart at Chaat Hub 1.");
+  turns = appendRecentTurn(turns, "Preview", "Order preview for Chaat Hub 1.");
+  assert.equal(turns.length, 4);
+  assert.equal(turns[0]?.text, "1");
+  assert.equal(turns[3]?.text, "Order preview for Chaat Hub 1.");
+});

@@ -45,6 +45,70 @@ export type PendingApproval =
       message: string;
     };
 
+export type RecentTurn = {
+  role: "user" | "assistant";
+  text: string;
+};
+
+const uuidPattern =
+  /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi;
+
+function compactTurnText(raw: string, maxChars: number): string {
+  const cleaned = raw
+    .replace(uuidPattern, "[redacted]")
+    .replace(/\s+/g, " ")
+    .trim();
+  return cleaned.length > maxChars
+    ? `${cleaned.slice(0, maxChars - 1).trimEnd()}…`
+    : cleaned;
+}
+
+/**
+ * Strips bulleted dish/allergen rows from structured replies so recent-turn
+ * context stays compact (~60–100 tokens) and free of catalogue prose/tags.
+ */
+function compactAssistantText(raw: string): string {
+  const lines = raw
+    .split("\n")
+    .map((line) => line.trim())
+    .filter(
+      (line) =>
+        Boolean(line) &&
+        !line.startsWith("•") &&
+        !/catalogue tags are not a medical guarantee/i.test(line) &&
+        !/allergen note:/i.test(line) &&
+        !/heads up:/i.test(line),
+    );
+  const summary =
+    lines.length <= 2
+      ? lines.join(" ")
+      : `${lines[0]} ${lines[lines.length - 1]}`;
+  return compactTurnText(summary, 180);
+}
+
+export function appendRecentTurn(
+  previous: readonly RecentTurn[] | undefined,
+  userText: string,
+  assistantText: string,
+  maxMessages = 4,
+): RecentTurn[] {
+  const next: RecentTurn[] = [
+    ...(previous ?? []),
+    ...(userText.trim()
+      ? [{ role: "user" as const, text: compactTurnText(userText, 120) }]
+      : []),
+    ...(assistantText.trim()
+      ? [
+          {
+            role: "assistant" as const,
+            text: compactAssistantText(assistantText),
+          },
+        ]
+      : []),
+  ];
+  return next.slice(-maxMessages);
+}
+
 export type ThreadState = {
   search: SearchFilters | null;
   displayed: {
@@ -58,6 +122,7 @@ export type ThreadState = {
   pendingApproval?: PendingApproval | null;
   pendingSwapDishId?: string | null;
   lastOrderId?: string | null;
+  recentTurns?: RecentTurn[];
 };
 
 export const emptyThread: ThreadState = {
@@ -68,6 +133,7 @@ export const emptyThread: ThreadState = {
   pendingApproval: null,
   pendingSwapDishId: null,
   lastOrderId: null,
+  recentTurns: [],
 };
 
 /**
@@ -106,6 +172,7 @@ export function summarizeThreadForModel(thread: ThreadState) {
     pendingApproval,
     pendingSwap: Boolean(thread.pendingSwapDishId),
     hasLastOrder: Boolean(thread.lastOrderId),
+    recentTurns: thread.recentTurns ?? [],
   };
 }
 
