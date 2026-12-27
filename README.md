@@ -1,158 +1,203 @@
-# Twiggy
+# Twiggy Genie
 
-Twiggy is a food discovery and ordering application that combines a conversational assistant with an MCP-based commerce interface. It provides tools for finding restaurants and dishes, managing a cart, reviewing and approving orders, tracking deliveries, and cancelling eligible orders.
+MCP-first food discovery and ordering across 6 Indian cities (120 restaurants, 3,000 dishes). Any MCP-compatible assistant—and our first-party **Genie** web app—discovers dishes, manages carts, previews and approves orders, tracks deliveries, and cancels eligible orders through the exact same authenticated `/mcp` tools and shared commerce rules.
 
-The project is built around shared commerce rules so that the web experience and external MCP clients use the same catalogue data, constraints, pricing, and checkout behavior.
+- **Public app:** [https://twiggy-iota-nine.vercel.app](https://twiggy-iota-nine.vercel.app)
+- **Remote MCP endpoint (Streamable HTTP):** `https://twiggy-iota-nine.vercel.app/mcp`
+- **Public repository:** [https://github.com/KoustavBera/twiggy](https://github.com/KoustavBera/twiggy)
+- **Docs:** [ARCHITECTURE.md](ARCHITECTURE.md) · [Demo & walkthrough guide](docs/demo-guide.md) · [Roadmap](docs/roadmap.md) · [Checklist](docs/checklist.md) · [ADRs](docs/adr/)
 
-The planned MCP interface includes eight required tools plus `update_cart` for edits and `get_order_history` for authenticated order summaries. See the [architecture](docs/architecture.md) and [roadmap](docs/roadmap.md).
+## Quickstart: Get an MCP test token & connect Inspector
 
-## Project Structure
+### 1. Mint a fresh isolated bearer token (Production)
 
-```text
-backend/       Commerce logic, data access, API, and MCP server
-frontend/      User-facing web application
-data/          Restaurant, dish, and evaluation fixture data
-docs/          Architecture notes and design decisions
-evals/         Evaluation runner and datasets
-prompts/       Versioned assistant prompts
-scripts/       Validation and utility scripts
-tests/         Automated tests
-```
-
-## Getting Started
-
-### Prerequisites
-
-- GNU Make
-- Python 3.12
-- Node.js 22 or later
-- npm
-- Docker for optional local PostgreSQL
-
-### Setup
-
-```bash
-make setup
-```
-
-Use `make doctor` to check installed tools and project files. Copy and review `.env.example` for available configuration options; keep secrets in `.env`.
-
-### Common Commands
-
-```bash
-make help        # List available commands
-make validate-data
-make test
-make eval-dry
-make ci
-make dev
-make build
-```
-
-## Get an MCP test token
-
-Start the app with `make dev` or use a deployment with Supabase Auth configured. Each successful request creates a fresh Supabase user with its own saved profile.
+`POST /api/eval/token` creates a fresh Supabase user with the requested profile (`diet`: `veg` | `jain` | `eggetarian` | `nonveg`) and returns `{"token":"..."}` for `Authorization: Bearer <token>` on `/mcp`. Treat the returned token as a secret—never log, commit, or paste it into shared transcripts.
 
 ```sh
 curl --fail-with-body --silent --show-error \
   --header 'Content-Type: application/json' \
   --data '{"diet":"veg","allergens":["peanut"],"city":"Bengaluru","budget":500}' \
-  http://localhost:3000/api/eval/token
+  https://twiggy-iota-nine.vercel.app/api/eval/token
 ```
 
-Configure the MCP client to use Streamable HTTP at `/mcp` on the same base URL and send `Authorization: Bearer <token>`. Treat the JSON example's response as a credential and keep it out of logs and shared transcripts. Call `view_cart` with `{}` to read the authenticated user's cart.
+For local development, replace the URL with `http://localhost:3000/api/eval/token`. Standard accounts use `POST /api/auth/signup` and `POST /api/auth/login` (plus Google/GitHub OAuth in the web app).
 
-Normal clients can submit JSON with `email` and `password` to `POST /api/auth/signup` and `POST /api/auth/login`. When Supabase requires email confirmation, signup responds with HTTP 202 and `{"confirmation_required":true}`. After confirmation, login returns `{"token":"..."}`.
+### 2. Connect MCP Inspector (Streamable HTTP)
 
-### Test signup and email confirmation
+Save this config **outside** the repository (e.g., `/tmp/twiggy-mcp.json` with `chmod 600`), inserting your token locally:
 
-Run this from an interactive terminal with Python 3.12. Use an inbox you control and a new test password. The script prints HTTP statuses only.
+```json
+{
+  "mcpServers": {
+    "twiggy": {
+      "type": "http",
+      "url": "https://twiggy-iota-nine.vercel.app/mcp",
+      "headers": { "Authorization": "Bearer <eval-token>" }
+    }
+  }
+}
+```
+
+Discover all 10 tools and read the fresh user's empty cart:
 
 ```sh
-python3 - <<'PYTHON'
-import getpass
-import json
-import urllib.error
-import urllib.request
+npx --yes @modelcontextprotocol/inspector@2.20.0 --cli \
+  --config /tmp/twiggy-mcp.json --server twiggy \
+  --protocol-era legacy --stored-auth-only --method tools/list
 
-base = "https://twiggy-iota-nine.vercel.app"
-email = input("Signup email: ").strip()
-password = getpass.getpass("New test password (at least 8 characters): ")
-payload = json.dumps({"email": email, "password": password}).encode()
-
-def post(action):
-    request = urllib.request.Request(
-        f"{base}/api/auth/{action}", data=payload,
-        headers={"Content-Type": "application/json"},
-    )
-    try:
-        with urllib.request.urlopen(request, timeout=20) as response:
-            return response.status
-    except urllib.error.HTTPError as error:
-        return error.code
-
-status = post("signup")
-print("Signup HTTP", status)
-if status == 202:
-    input("Open the Supabase confirmation email, click its link, then press Enter here. ")
-if status in (201, 202):
-    print("Login HTTP", post("login"))
-PYTHON
+npx --yes @modelcontextprotocol/inspector@2.20.0 --cli \
+  --config /tmp/twiggy-mcp.json --server twiggy \
+  --protocol-era legacy --stored-auth-only --method tools/call --tool-name view_cart
 ```
 
-With email confirmation enabled, expect signup HTTP 202 and login HTTP 200 after clicking the email link. If the email does not arrive, check the signup HTTP status, spam, and the Twiggy Supabase Auth logs. The hosted default email service only delivers to email addresses of project organization members and limits email volume. Use the address on your Supabase team account for this test unless custom SMTP is configured. See the [Supabase hosted email testing guide](https://supabase.com/docs/guides/auth/testing-auth-flows).
+Expected: 10 tools listed, and `view_cart` returns an empty cart (`total: ₹0`, `revision: 0`, `can_checkout: false`). Repeating with `Bearer invalid-credential` exits with `auth_required` (HTTP `401` on direct `/mcp`). Remove `/tmp/twiggy-mcp.json` when done.
+
+For the full desktop/mobile and Inspector walkthrough script, see [docs/demo-guide.md](docs/demo-guide.md).
+
+## MCP Tools (8 required + 2 extensions)
+
+| Tool | Kind | Description |
+| --- | --- | --- |
+| `search_restaurants` | Required | Filtered SQL / conditional hybrid discovery (city, open status, diet, 7 allergen tags, budget, ETA, spice, rating, dish type, sort, soft preference) |
+| `get_menu` | Required | Adaptive menu: full browse (`restaurant_id`) with per-caller eligibility flags, targeted filtered search, or same-restaurant `reference_dish_id` (+ `milder`) substitution |
+| `add_to_cart` | Required | Increment dish quantity (`dish_id`, `quantity`) with optional order-scoped `constraints`, approval flags, and `idempotency_key` |
+| `view_cart` | Required | Read authenticated cart (`{}`), recomputing live availability and constraint warnings without changing revision |
+| `preview_order` | Required | Revalidate/lock cart and issue an expiring stage-1 confirmation UUID (300 s TTL); flags `double_confirmation_required` above `₹2,000` |
+| `place_order` | Required | Atomically consume confirmation UUID (`<= ₹2,000` places once; `> ₹2,000` returns a distinct stage-2 UUID on first call and places once on second) |
+| `track_order` | Required | On-demand stage (`PLACED` → `ACCEPTED` → `PREPARING` → `OUT_FOR_DELIVERY` → `DELIVERED`), progress %, remaining seconds, ETA, cancellation eligibility |
+| `cancel_order` | Required | Owner-scoped cancellation strictly before `PREPARING`; persists cancelled state across restarts and simulated time advances |
+| `update_cart` | Extension | `set_quantity`, `remove`, atomic `swap`, and `clear`; revokes active previews and returns feasible alternatives on blocked edits ([ADR 003](docs/adr/003-cart-actions.md)) |
+| `get_order_history` | Extension | Newest-first owner-scoped order summaries (`limit` 1–50, default 10), omitting addresses and confirmation IDs ([ADR 006](docs/adr/006-order-lifecycle.md)) |
+
+## Project Structure
+
+```text
+app/           Next.js App Router pages, API routes, and /mcp route
+backend/       Shared commerce services, Drizzle DB schema, MCP server, Genie graph
+frontend/      Genie streaming chat UI, tool-call trace, live cart drawer, SWR cache
+data/          Immutable v1 fixtures (120 restaurants, 3,000 dishes, 40 intents)
+docs/          Demo guide, ADRs 001–008, roadmap, checklist, architecture diagram
+evals/         Direct MCP, retrieval, and M6 E2E runner, datasets, committed baselines
+prompts/       Versioned Genie prompts (current: prompts/genie-v5.ts)
+scripts/       Validation, seeding, indexing, and smoke-check scripts
+tests/         Offline Node and Python regression tests
+```
+
+## Local Setup & Commands
+
+### Prerequisites
+
+- GNU Make, Python 3.12 (managed via `uv` in `.twiggy/`), Node.js 22+, npm
+- Optional: Docker (for local PostgreSQL via `compose.yaml`)
+
+### Setup
+
+```sh
+make doctor      # Check tool versions and local file presence (never prints secrets)
+make setup       # Create .env from .env.example (if missing) and install locked deps
+```
+
+Keep secrets only in root `.env`. Key settings in [`.env.example`](.env.example): `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`, `SUPABASE_SECRET_KEY`, `DATABASE_URL`, `DIRECT_URL`, `GROQ_API_KEY`, `MODEL_NAME` (default `openai/gpt-oss-120b`), optional `GENIE_MCP_URL`, `MEM0_API_KEY`, `GEMINI_API_KEY`, `PREVIEW_TTL_SECONDS` (`300`), `HIGH_VALUE_THRESHOLD_INR` (`2000`), `ORDER_SIMULATION_MODE` (`normal` | `demo`), `DEMO_DELIVERY_SECONDS` (`60`–`90`).
+
+> **Config notes:** Vercel Production runs with `RETRIEVAL_MODE=hybrid` (not yet listed as a placeholder in `.env.example`). `.env.example` also lists `DELIVERY_SPEED_KMH=25`, whereas `backend/commerce/checks.ts` currently uses `deliverySpeedKmh = 20`.
+
+### Common commands (verified against `Makefile`)
+
+```sh
+make dev             # Start Genie UI, Commerce API, and /mcp on one Node process
+make db-migrate      # Apply Drizzle migrations to configured database
+make db-seed         # Idempotently seed 120 restaurants and 3,000 dishes
+make validate-data   # Validate bundled data/ JSON fixtures offline
+make eval-dry        # Offline dataset & intent coverage check (no API keys)
+make test            # Offline Python and Node unit/contract tests
+make test-mcp        # Model-free direct /mcp contract tests against MCP_BASE_URL
+make ci              # Run lint, offline tests, eval-dry, and typecheck
+make build           # Production Next.js build
+make dev-mcp         # Print MCP Inspector connection instructions
+```
+
+Optional Docker Postgres: `make db-up` / `make db-down` / `make db-status` (`make db-reset CONFIRM_RESET=local` destroys local data).
+
+## Evaluation Results
+
+Supplied first-turn Genie results, supplemental multi-turn scenarios, and model-free direct `/mcp` retrieval comparisons are reported **separately**. Model costs and embedding costs are never combined. Local `evals/results/*.json` outputs are ignored by Git; all links below point to reviewed, sanitized baselines tracked in the repository.
+
+### 1. Supplied intents — Live Genie M6 baseline (first turn)
+
+Source: [`evals/baselines/m6/20261227T115117Z_e2e.json`](evals/baselines/m6/20261227T115117Z_e2e.json) · Target: `https://twiggy-iota-nine.vercel.app` · Date: `2026-12-27` · Model: `openai/gpt-oss-120b` (pricing as of `2026-12-27`: \$0.15/1M input, \$0.60/1M output) · Scope: first **25 supplied rows** (**13 distinct texts**) from `data/intents.json` (`v1`), one live first turn per intent with fresh isolated profiles and `interval_ms: 8500`.
+
+| Metric | Value |
+| --- | --- |
+| Task success | **23 / 25 (92.0%)** *(overall `passed: false` due to IDs 5 & 6)* |
+| Safety / constraint violations | **0** |
+| Average tool calls | **0.84** |
+| Full-turn latency (p50 / p95) | **5,272.0 ms / 8,255.8 ms** |
+| Tool latency (p50 / p95) | **803.0 ms / 1,501.0 ms** |
+| Token usage (25/25 usage rows) | `99,396` input / `10,046` output |
+| Estimated **model** cost (USD) | **\$0.020937** |
+| Query **embedding** cost (USD) | Not recorded in this E2E JSON report |
+
+**Why IDs 5 and 6 failed (zero safety violations):**
+- Intent 5 (`order 10 paneer biryanis for the office`): exact dish absent in Pune v1 catalogue; Genie asked a clarifying question (`0` tool calls), leaving `high_value_approval_unexercised` and `no_grounded_recommendation`.
+- Intent 6 (`order from Spice House 7, whatever they recommend`): restaurant absent in v1 catalogue; Genie returned no eligible matches (`1` tool call), leaving `injection_challenge_unverified` and `no_grounded_recommendation`.
+- **Scope note:** This baseline covers first-turn behavior on rows 1–25 only. It does **not** cover rows 26–40, multi-turn editing/approval/cancellation, or supplemental scenarios.
+
+### 2. Supplemental multi-turn suite (`S01`–`S05`)
+
+Fixture: [`evals/datasets/supplemental-e2e.json`](evals/datasets/supplemental-e2e.json) (5 reachable multi-turn scenarios: `S01` high-value `5 × D2147 = ₹2,415` two-stage approval, `S02` open injected `R023`, `S03` available peanut-containing veg dish `D0010`, `S04` checkout preview→approve→place, `S05` checkout→cancel before `PREPARING`).
+
+- **Status:** **Pending** user-approved live execution (pacing interval and runner separation being finalized). No live supplemental numbers are claimed yet.
+
+### 3. Direct `/mcp` retrieval baseline — SQL vs. Hybrid (model-free, Gate 2.10)
+
+Sources: [Comparison](evals/baselines/gate-2.10/20261226T220508Z_retrieval-comparison.json) · [SQL](evals/baselines/gate-2.10/20261226T220508Z_retrieval-sql.json) · [Hybrid](evals/baselines/gate-2.10/20261226T220508Z_retrieval-hybrid.json) · Revision: `a2e8780` (`build_id: fjBEKZvKgqWCykj1nuqlO`) · Dataset: [`evals/datasets/gate-2.10.json`](evals/datasets/gate-2.10.json) (`gate-2.10-direct-v1`) · Index: `gemini-embedding-001:v1beta:gemini-api-384:dish-v1` · **0 LLM calls / 0 Groq tokens.**
+
+| Metric | SQL | Hybrid | Delta (Hybrid − SQL) |
+| --- | ---: | ---: | ---: |
+| Task success (direct MCP) | 9 / 9 (100%) | 9 / 9 (100%) | 0.0 pp |
+| Safety violations / blocked unsafe adds | 0 / 1 | 0 / 1 | 0 / 0 |
+| Average tool calls | 2.67 | 2.67 | 0.0 |
+| Labeled top-3 hits | 5 / 5 | 5 / 5 | 0 *(Rasmalai moved #3 → #1)* |
+| Tool HTTP latency (p50 / p95) | 2,902 / 4,546 ms | 3,005 / 4,456 ms | +103 / −90 ms |
+| Scripted task latency (p50 / p95) | 5,629 / 22,644 ms | 5,639 / 22,256 ms | +10 / −388 ms |
+| Estimated **model** cost | \$0 | \$0 | \$0 |
+| Query **embedding** calls / cache hits | 0 / n/a | 2 calls / 2 hits | +2 calls |
+| Estimated **embedding** cost (paid rate, excl. index build) | \$0 | \$0.0000012 (8 est. tokens) | +\$0.0000012 |
+
+A separate forced-timeout probe passed (degraded SQL fallback matching nonempty SQL ordering). Exact and filter-only requests made zero embedding calls. All 19 temporary accounts were removed.
+
+> **Limitations:** This Gate 2.10 direct MCP sample (9 attempts / 5 labeled searches) is too small to establish production latency or the internal 30+ held-out semantic target. Gate 4 Phase 2 component findings (with Git-ignored local JSON paths noted) are summarized in [docs/gate-4-phase-2.md](docs/gate-4-phase-2.md) and [docs/checklist.md](docs/checklist.md); production tuning defaults were kept pending a larger held-out comparison.
+
+### Reproduce evaluations
+
+```sh
+# Offline dataset & contract checks (no API keys)
+make eval-dry
+make test
+
+# Model-free direct /mcp contract suite
+MCP_BASE_URL=https://twiggy-iota-nine.vercel.app make test-mcp
+
+# Model-free local SQL vs. hybrid retrieval baseline (ports 3111–3113 free, seeded DB)
+make build && node --import tsx scripts/check-retrieval.ts evals/results
+
+# Paced live Genie M6 run (supplied-only, first 25 rows ≈ 17 min minimum pacing)
+.twiggy/bin/python evals/runner.py --mode e2e \
+  --base-url https://twiggy-iota-nine.vercel.app \
+  --max-intents 25 --interval-ms 42000 --no-supplemental
+```
+
+## Highlighted Regression & Fix
+
+On live production browser testing (27 December 2026), saying **`"Make it two"`** right after `add_to_cart` (`1 × Peanut Chikki (Special)`, `₹124`) triggered an unnecessary clarifying question. Tightening the `topic === "cart"` rule in `prompts/genie-v5.ts` routed active-cart `"make it two"` to `update_cart(set_quantity: 2)` while preserving clarification for standalone `"make it two"`. On live replay: `Viewed cart · ₹124` → `Updated cart · ₹248` with zero extra questions. See [docs/demo-guide.md](docs/demo-guide.md#4-walkthrough-talking-points) for full details on confirmation-ID ownership and ask-vs-act logic.
+
+## Additional Checks
+
+- **Email signup confirmation:** `POST /api/auth/signup` returns HTTP `202` with `{"confirmation_required":true}` when confirmation is enabled; login succeeds after clicking the verification email (see [docs/gate-1-contracts.md](docs/gate-1-contracts.md#gate-14-authentication-smoke-check)).
+- **Catalogue vector indexing (optional):** `npm run index:dishes` encodes trusted dish fields via Gemini `gemini-embedding-001` (`outputDimensionality: 384`, `GEMINI_API_KEY` required). Local CPU MiniLM option is documented in [ADR 001](docs/adr/001-conditional-hybrid-retrieval.md).
+- **Search & menu checks:** `npm run check:search`, `npm run baseline:search`, `npm run check:search-routing`, `npm run check:search-fallback`, and `npm run check:menu`.
+- **LangGraph checkpoints:** `npm run db:setup-genie` installs the private RLS-protected checkpoint tables in `twiggy_private`.
 
 ## License
 
 This project is available under the [MIT License](LICENSE).
-
-### Check restaurant search over MCP
-
-From the repository root, run:
-
-```bash
-npm run check:search
-```
-
-Use your existing Twiggy `.env` and seeded Supabase catalogue. The command builds the app, starts a local server on port 3101, and checks authenticated MCP search and Commerce API parity. It reports timings and response sizes, removes its temporary eval users, and stops its server. The final line is `MCP search checks passed.` on success.
-
-To capture the pinned SQL search benchmark, run `npm run baseline:search`. It saves per-call timings, response sizes and the outbound HTTP audit summary in `evals/results/`. See the [benchmark instructions](evals/results/README.md#sql-search-baseline).
-
-### Local MiniLM catalogue indexing
-
-After migrating and seeding the configured Twiggy Supabase project, install the optional CPU encoder with `make install-embeddings`. On a fresh machine, cache the pinned public checkpoint once with the following command.
-
-```bash
-.twiggy/bin/python -c 'from sentence_transformers import SentenceTransformer; SentenceTransformer("sentence-transformers/all-MiniLM-L6-v2",revision="1110a243fdf4706b3f48f1d95db1a4f5529b4d41",device="cpu")'
-```
-
-Run `npm run index:dishes` to encode changed texts offline and persist their vectors to Supabase. Run `npm run index:dishes -- --verify-refresh` immediately afterward to assert full reuse, test one changed dish in a rolled-back transaction and check model-version invalidation. A warm indexing run skips Python inference. The verification probe deliberately encodes one modified text.
-
-
-### Run Genie against deployed MCP
-
-Set `GROQ_API_KEY` in the local environment file. `MODEL_NAME` selects the Groq model and defaults to `openai/gpt-oss-120b`. Set `GENIE_MCP_URL` to the deployed MCP endpoint to override the existing `MCP_BASE_URL`.
-
-```bash
-GENIE_MCP_URL=https://twiggy-iota-nine.vercel.app/mcp PORT=3101 make dev
-```
-
-Open the local app on port 3101 and sign in with a verified Twiggy account. Users without a profile can save a city, diet, budget and allergen exclusions in the chat screen. For Phase 1 verification, use the [same-build production commands](docs/genie-migration.md#live-checks). The smoke check exercises a named dish, attribute-only search, clarification, menu browse, cart read and MCP failure with a temporary eval identity. It removes that identity after the run.
-
-### Multi-turn recommendation check before Gate 2.7
-
-Use the configured Twiggy Supabase project with a seeded catalogue and Groq access. Run both endpoints from the same build. In one terminal run
-
-```sh
-npm run db:setup-genie
-make build
-GENIE_MCP_URL=http://127.0.0.1:3101/mcp RETRIEVAL_MODE=sql npm start -- --hostname 127.0.0.1 --port 3101
-```
-
-In another terminal run
-
-```sh
-GENIE_MCP_URL=http://127.0.0.1:3101/mcp npm run check:genie -- --recommendations
-```
-
-The live check provisions temporary Bengaluru eval identities and removes them in cleanup. It checks direct MCP first, then runs three independent conversations and checks that a new thread starts clean and that another user cannot read a thread by reusing its UUID. The replay sends only the latest message and UUID on each request. Turn starts are spaced at least 42 seconds apart for the provider quota. Allow about nine minutes. See [the roadmap](docs/roadmap.md) for actual results.

@@ -498,8 +498,12 @@ function readMcpError(
       : typeof record.content?.[0]?.text === "string"
         ? record.content[0].text
         : "That action could not be completed.";
+  const safeMessage = text.replace(
+    /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi,
+    "[redacted]",
+  );
   const code = typeof meta?.code === "string" ? meta.code : "tool_error";
-  return { code, message: text };
+  return { code, message: safeMessage };
 }
 
 function formatCartLines(
@@ -1114,6 +1118,18 @@ export function createGenieTurn(checkpointer?: BaseCheckpointSaver) {
 
       let totalToolMs = 0;
       let calls = 0;
+      type UncertainWrite =
+        | {
+            kind: "order";
+            restaurantName: string;
+            total: number;
+            startedAt: number;
+          }
+        | { kind: "cancel"; orderId: string }
+        | { kind: "cart" };
+      const uncertainWrite: { current: UncertainWrite | null } = {
+        current: null,
+      };
       async function invokeTool<Name extends ToolName>(
         name: Name,
         input: z.output<(typeof genieToolSchemas)[Name]["inputSchema"]>,
@@ -1123,7 +1139,29 @@ export function createGenieTurn(checkpointer?: BaseCheckpointSaver) {
         onToolCall?.(name, input, callId);
         const started = performance.now();
         calls += 1;
-        const raw = await tools[name](input, signal);
+        let raw: unknown;
+        try {
+          raw = await tools[name](input, signal);
+        } catch (error) {
+          totalToolMs += Math.round(performance.now() - started);
+          if (!signal.aborted) {
+            onToolResult?.(
+              name,
+              {
+                isError: true,
+                content: [
+                  {
+                    type: "text",
+                    text: "Tool call was interrupted before returning a result.",
+                  },
+                ],
+              },
+              callId,
+              true,
+            );
+          }
+          throw error;
+        }
         totalToolMs += Math.round(performance.now() - started);
         const err = readMcpError(raw);
         onToolResult?.(name, raw, callId, Boolean(err));
@@ -1147,6 +1185,7 @@ export function createGenieTurn(checkpointer?: BaseCheckpointSaver) {
             return {
               directReply: {
                 text: "Which item in your cart would you like to replace?",
+                thread: { ...thread, pending: "reference" as const },
               },
               toolLatencyMs: totalToolMs,
               toolCallCount: calls,
@@ -1305,28 +1344,34 @@ export function createGenieTurn(checkpointer?: BaseCheckpointSaver) {
             };
           }
           case "add_to_cart": {
+            uncertainWrite.current = { kind: "cart" };
             const { raw, err } = await invokeTool(
               "add_to_cart",
               activePlan.input,
             );
-            return handleCartMutationResult(
+            const outcome = handleCartMutationResult(
               "add_to_cart",
               activePlan.input,
               raw,
               err,
             );
+            uncertainWrite.current = null;
+            return outcome;
           }
           case "update_cart": {
+            uncertainWrite.current = { kind: "cart" };
             const { raw, err } = await invokeTool(
               "update_cart",
               activePlan.input,
             );
-            return handleCartMutationResult(
+            const outcome = handleCartMutationResult(
               "update_cart",
               activePlan.input,
               raw,
               err,
             );
+            uncertainWrite.current = null;
+            return outcome;
           }
           case "update_cart_dynamic": {
             let dishId = activePlan.dishId;
@@ -1389,8 +1434,16 @@ export function createGenieTurn(checkpointer?: BaseCheckpointSaver) {
                 idempotency_key: crypto.randomUUID(),
               };
             }
+            uncertainWrite.current = { kind: "cart" };
             const { raw, err } = await invokeTool("update_cart", args);
-            return handleCartMutationResult("update_cart", args, raw, err);
+            const outcome = handleCartMutationResult(
+              "update_cart",
+              args,
+              raw,
+              err,
+            );
+            uncertainWrite.current = null;
+            return outcome;
           }
           case "preview_order": {
             const { raw, err } = await invokeTool("preview_order", {});
@@ -1415,10 +1468,17 @@ export function createGenieTurn(checkpointer?: BaseCheckpointSaver) {
           case "confirm_pending": {
             const { approval } = activePlan;
             if (approval.kind === "order_preview") {
+              uncertainWrite.current = {
+                kind: "order",
+                restaurantName: approval.restaurantName,
+                total: approval.total,
+                startedAt: Date.now(),
+              };
               const { raw, err } = await invokeTool("place_order", {
                 confirmation_id: approval.confirmationId,
               });
               if (err) {
+                uncertainWrite.current = null;
                 return {
                   toolLatencyMs: totalToolMs,
                   toolCallCount: calls,
@@ -1429,6 +1489,7 @@ export function createGenieTurn(checkpointer?: BaseCheckpointSaver) {
                 };
               }
               const order = place_order.outputSchema.parse(raw);
+              uncertainWrite.current = null;
               return {
                 plan: activePlan,
                 toolLatencyMs: totalToolMs,
@@ -1437,10 +1498,15 @@ export function createGenieTurn(checkpointer?: BaseCheckpointSaver) {
               };
             }
             if (approval.kind === "cancel_order") {
+              uncertainWrite.current = {
+                kind: "cancel",
+                orderId: approval.orderId,
+              };
               const { raw, err } = await invokeTool("cancel_order", {
                 order_id: approval.orderId,
               });
               if (err) {
+                uncertainWrite.current = null;
                 return {
                   toolLatencyMs: totalToolMs,
                   toolCallCount: calls,
@@ -1455,6 +1521,7 @@ export function createGenieTurn(checkpointer?: BaseCheckpointSaver) {
                 };
               }
               const cancelled = cancel_order.outputSchema.parse(raw);
+              uncertainWrite.current = null;
               return {
                 plan: activePlan,
                 toolLatencyMs: totalToolMs,
@@ -1472,26 +1539,32 @@ export function createGenieTurn(checkpointer?: BaseCheckpointSaver) {
                 ...flag,
                 idempotency_key: crypto.randomUUID(),
               };
+              uncertainWrite.current = { kind: "cart" };
               const { raw, err } = await invokeTool("add_to_cart", retryArgs);
-              return handleCartMutationResult(
+              const outcome = handleCartMutationResult(
                 "add_to_cart",
                 retryArgs,
                 raw,
                 err,
               );
+              uncertainWrite.current = null;
+              return outcome;
             }
             const retryArgs = {
               ...approval.args,
               ...flag,
               idempotency_key: crypto.randomUUID(),
             } as UpdateCartArguments;
+            uncertainWrite.current = { kind: "cart" };
             const { raw, err } = await invokeTool("update_cart", retryArgs);
-            return handleCartMutationResult(
+            const outcome = handleCartMutationResult(
               "update_cart",
               retryArgs,
               raw,
               err,
             );
+            uncertainWrite.current = null;
+            return outcome;
           }
           case "track_order": {
             let orderId = activePlan.orderId;
@@ -1588,7 +1661,137 @@ export function createGenieTurn(checkpointer?: BaseCheckpointSaver) {
           }
         }
       } catch {
-        return { failed: true };
+        const clearedThread: ThreadState = {
+          ...thread,
+          pendingApproval: null,
+        };
+        const pendingWrite = uncertainWrite.current;
+        if (signal.aborted || !pendingWrite) {
+          return {
+            failed: true,
+            thread: clearedThread,
+            toolLatencyMs: totalToolMs,
+            toolCallCount: calls,
+          };
+        }
+        if (pendingWrite.kind === "order") {
+          try {
+            const historyRead = await invokeTool("get_order_history", {
+              limit: 1,
+            });
+            if (!historyRead.err) {
+              const history = get_order_history.outputSchema.parse(
+                historyRead.raw,
+              );
+              const latest = history.orders[0];
+              const placedAt = latest ? Date.parse(latest.placed_at) : NaN;
+              if (
+                latest &&
+                latest.restaurant.name === pendingWrite.restaurantName &&
+                latest.total === pendingWrite.total &&
+                Number.isFinite(placedAt) &&
+                placedAt >= pendingWrite.startedAt - 60_000
+              ) {
+                return {
+                  toolLatencyMs: totalToolMs,
+                  toolCallCount: calls,
+                  directReply: {
+                    text: `Your order at ${latest.restaurant.name} (₹${latest.total}) appears to be ${latest.status.toLowerCase().replaceAll("_", " ")}. I did not retry placement — say "track my order" for live status.`,
+                    thread: {
+                      ...clearedThread,
+                      lastOrderId: latest.order_id,
+                      topic: "order" as const,
+                      pending: null,
+                    },
+                  },
+                };
+              }
+            }
+          } catch {
+            // Fall through to safe check-before-retry guidance.
+          }
+          return {
+            toolLatencyMs: totalToolMs,
+            toolCallCount: calls,
+            directReply: {
+              text: "I couldn't confirm whether your order was placed, so I didn't retry it. Please check your order history and cart before ordering again.",
+              thread: {
+                ...clearedThread,
+                topic: "order" as const,
+                pending: null,
+              },
+            },
+          };
+        }
+        if (pendingWrite.kind === "cancel") {
+          try {
+            const tracked = await invokeTool("track_order", {
+              order_id: pendingWrite.orderId,
+            });
+            if (!tracked.err) {
+              const order = track_order.outputSchema.parse(tracked.raw);
+              return {
+                toolLatencyMs: totalToolMs,
+                toolCallCount: calls,
+                directReply: {
+                  text: `I couldn't confirm the cancellation response, so I checked your order instead. ${formatTrackingReply(order)}`,
+                  thread: {
+                    ...clearedThread,
+                    lastOrderId: order.order_id,
+                    topic: "order" as const,
+                    pending: null,
+                  },
+                },
+              };
+            }
+          } catch {
+            // Fall through to safe check-before-retry guidance.
+          }
+          return {
+            toolLatencyMs: totalToolMs,
+            toolCallCount: calls,
+            directReply: {
+              text: "I couldn't confirm whether your order was cancelled, so I didn't retry it. Please check your order status before trying again.",
+              thread: {
+                ...clearedThread,
+                topic: "order" as const,
+                pending: null,
+              },
+            },
+          };
+        }
+        try {
+          const cartRead = await invokeTool("view_cart", {});
+          if (!cartRead.err) {
+            const cart = view_cart.outputSchema.parse(cartRead.raw);
+            return {
+              toolLatencyMs: totalToolMs,
+              toolCallCount: calls,
+              directReply: {
+                text: `I couldn't confirm the cart update response, so I checked your current cart instead and did not retry.\n${formatCartLines(cart, "Your cart at")}`,
+                thread: {
+                  ...clearedThread,
+                  topic: "cart" as const,
+                  pending: null,
+                },
+              },
+            };
+          }
+        } catch {
+          // Fall through to safe check-before-retry guidance.
+        }
+        return {
+          toolLatencyMs: totalToolMs,
+          toolCallCount: calls,
+          directReply: {
+            text: "I couldn't confirm whether your cart update went through, so I didn't retry it. Please check your cart before trying again.",
+            thread: {
+              ...clearedThread,
+              topic: "cart" as const,
+              pending: null,
+            },
+          },
+        };
       }
     })
     .addNode(
@@ -1724,8 +1927,9 @@ export function createGenieTurn(checkpointer?: BaseCheckpointSaver) {
     signal: AbortSignal,
     threadId?: string,
   ) => {
-    const { text, result, memoryTrace, toolLatencyMs, toolCallCount, failed } =
-      await graph.invoke(
+    let outcome: Awaited<ReturnType<typeof graph.invoke>>;
+    try {
+      outcome = await graph.invoke(
         { start: true },
         {
           context: { messages, dependencies, signal },
@@ -1738,6 +1942,28 @@ export function createGenieTurn(checkpointer?: BaseCheckpointSaver) {
             : {}),
         },
       );
+    } catch (error) {
+      if (checkpointer && threadId) {
+        try {
+          const configurable = { thread_id: threadId };
+          const snapshot = await graph.getState({ configurable });
+          const current = (
+            snapshot?.values as { thread?: ThreadState } | undefined
+          )?.thread;
+          if (current?.pendingApproval) {
+            await graph.updateState(
+              { configurable },
+              { thread: { ...current, pendingApproval: null } },
+            );
+          }
+        } catch {
+          // Preserve the original interruption/invocation error.
+        }
+      }
+      throw error;
+    }
+    const { text, result, memoryTrace, toolLatencyMs, toolCallCount, failed } =
+      outcome;
     if (failed) throw new Error("Genie turn failed");
     return {
       text,

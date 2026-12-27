@@ -1,6 +1,6 @@
 # Gate 4 Phase 2 verification
 
-Implementation handoff, 27 December 2026. No new measurements have been accepted. Keep [the checklist](checklist.md#gate-4--retrieval-and-genie-in-three-phases) open until results arrive. The [previous baseline](../evals/baselines/gate-2.10/) is historical. Its nine attempts per mode and five labeled searches are a different workload.
+Implementation handoff, 27 December 2026. The user reported 34/34 focused tests passing and completed the offline simulation. The user reran CI and the production build successfully after the reference-dish type fix. Continue with step 2. Keep [the checklist](checklist.md#gate-4--retrieval-and-genie-in-three-phases) open until results arrive. The [previous baseline](../evals/baselines/gate-2.10/) is historical. Its nine attempts per mode and five labeled searches are a different workload.
 
 ## 1. Offline first
 

@@ -413,15 +413,36 @@ test("a mistaken model confirmation cannot approve a refusal or conditional repl
     ...baseTools(),
     place_order: async () => {
       placements++;
-      return {order_id:orderId,status:"PLACED" as const,total:800,eta_minutes:25,can_cancel:true};
+      return {
+        order_id: orderId,
+        status: "PLACED" as const,
+        total: 800,
+        eta_minutes: 25,
+        can_cancel: true,
+      };
     },
   };
-  for (const reply of ["No", "Yes, but change it to one", "What if I say yes?", "Wait"]) {
+  for (const reply of [
+    "No",
+    "Yes, but change it to one",
+    "What if I say yes?",
+    "Wait",
+  ]) {
     const threadId = crypto.randomUUID();
-    await run([{role:"user",content:"Checkout"}],{decide:async()=>({action:"preview_order"}),tools},signal,threadId);
-    for(const content of [reply,"Yes"]){
-      await run([{role:"user",content}],{decide:async()=>({action:"confirm_pending"}),tools},signal,threadId);
-      assert.equal(placements,0);
+    await run(
+      [{ role: "user", content: "Checkout" }],
+      { decide: async () => ({ action: "preview_order" }), tools },
+      signal,
+      threadId,
+    );
+    for (const content of [reply, "Yes"]) {
+      await run(
+        [{ role: "user", content }],
+        { decide: async () => ({ action: "confirm_pending" }), tools },
+        signal,
+        threadId,
+      );
+      assert.equal(placements, 0);
     }
   }
 });
@@ -468,4 +489,1178 @@ test("a descriptive swap reads one cart and one targeted menu, without writing",
   assert.match(turn.text, /Margherita.*₹300.*25 min.*1\/5.*dairy/);
   assert.doesNotMatch(turn.text, /Veg Pizza/);
   assert.match(turn.text, /replace/i);
+});
+
+test("make it two clarifies when fresh or ambiguous and sets absolute qty 2 for a single cart item", async () => {
+  const saver = new MemorySaver();
+  const run = createGenieTurn(saver);
+
+  // 1. Fresh standalone clarification: zero tool calls, single question, persisted pending topic.
+  const freshThread = "thread-make-two-fresh";
+  const freshCalls: string[] = [];
+  const freshReply = await run(
+    [{ role: "user", content: "Make it two" }],
+    {
+      decide: async () => ({ action: "clarify", topic: "reference" }),
+      tools: {
+        ...baseTools(),
+        view_cart: async () => {
+          freshCalls.push("view_cart");
+          return makeCart(0, 0, 0);
+        },
+        update_cart: async () => {
+          freshCalls.push("update_cart");
+          return makeCart(800, 2, 2);
+        },
+      },
+    },
+    signal,
+    freshThread,
+  );
+  assert.deepEqual(freshCalls, []);
+  assert.equal((freshReply.text.match(/\?/g) ?? []).length, 1);
+  const freshStored = await saver.getTuple({
+    configurable: { thread_id: freshThread },
+  });
+  assert.equal(
+    (freshStored?.checkpoint.channel_values.thread as { pending: string })
+      .pending,
+    "reference",
+  );
+
+  // 2. Empty cart defensive update_cart path: reads cart, zero writes, asks one question.
+  const emptyThread = "thread-make-two-empty";
+  const emptyCalls: string[] = [];
+  const emptyReply = await run(
+    [{ role: "user", content: "Make it two" }],
+    {
+      decide: async () => ({
+        action: "update_cart",
+        operation: "set_quantity",
+        dish_id: null,
+        position: null,
+        replacement_dish_id: null,
+        replacement_position: null,
+        quantity: 2,
+      }),
+      tools: {
+        ...baseTools(),
+        view_cart: async () => {
+          emptyCalls.push("view_cart");
+          return {
+            restaurant: null,
+            items: [],
+            total: 0,
+            eta_minutes: null,
+            revision: 1,
+            warnings: [],
+            can_checkout: false,
+          };
+        },
+        update_cart: async () => {
+          emptyCalls.push("update_cart");
+          return makeCart(800, 2, 2);
+        },
+      },
+    },
+    signal,
+    emptyThread,
+  );
+  assert.deepEqual(emptyCalls, ["view_cart"]);
+  assert.equal((emptyReply.text.match(/\?/g) ?? []).length, 1);
+  const emptyStored = await saver.getTuple({
+    configurable: { thread_id: emptyThread },
+  });
+  assert.equal(
+    (emptyStored?.checkpoint.channel_values.thread as { pending: string })
+      .pending,
+    "reference",
+  );
+
+  // 3. Single cart item: reads cart then sets absolute quantity 2 and persists cart topic.
+  const singleThread = "thread-make-two-single";
+  const singleCalls: Array<{ name: string; input?: unknown }> = [];
+  const singleReply = await run(
+    [{ role: "user", content: "Make it two" }],
+    {
+      decide: async () => ({
+        action: "update_cart",
+        operation: "set_quantity",
+        dish_id: null,
+        position: null,
+        replacement_dish_id: null,
+        replacement_position: null,
+        quantity: 2,
+      }),
+      tools: {
+        ...baseTools(),
+        view_cart: async () => {
+          singleCalls.push({ name: "view_cart" });
+          return makeCart(400, 1, 1);
+        },
+        update_cart: async (input) => {
+          singleCalls.push({ name: "update_cart", input });
+          assert.equal(input.action, "set_quantity");
+          assert.equal(input.dish_id, "D0002");
+          assert.equal(input.quantity, 2);
+          return makeCart(800, 2, 2);
+        },
+      },
+    },
+    signal,
+    singleThread,
+  );
+  assert.deepEqual(
+    singleCalls.map((call) => call.name),
+    ["view_cart", "update_cart"],
+  );
+  assert.match(singleReply.text, /2 × Veg Pizza[\s\S]*₹800/);
+  const singleStored = await saver.getTuple({
+    configurable: { thread_id: singleThread },
+  });
+  const singleState = singleStored?.checkpoint.channel_values.thread as {
+    topic: string | null;
+    pending: string | null;
+    pendingApproval: unknown;
+  };
+  assert.equal(singleState.topic, "cart");
+  assert.equal(singleState.pending, null);
+  assert.equal(singleState.pendingApproval, null);
+
+  // 4. Multiple ambiguous cart items: reads cart, asks one question, zero writes.
+  const multiThread = "thread-make-two-multi";
+  const multiCalls: string[] = [];
+  const multiReply = await run(
+    [{ role: "user", content: "Make it two" }],
+    {
+      decide: async () => ({
+        action: "update_cart",
+        operation: "set_quantity",
+        dish_id: null,
+        position: null,
+        replacement_dish_id: null,
+        replacement_position: null,
+        quantity: 2,
+      }),
+      tools: {
+        ...baseTools(),
+        view_cart: async () => {
+          multiCalls.push("view_cart");
+          return {
+            restaurant: { id: "R001", name: "Crust Corner" },
+            items: [
+              {
+                dish_id: "D0001",
+                name: "Margherita",
+                quantity: 1,
+                unit_price: 300,
+              },
+              {
+                dish_id: "D0002",
+                name: "Veg Pizza",
+                quantity: 1,
+                unit_price: 400,
+              },
+            ],
+            total: 700,
+            eta_minutes: 25,
+            revision: 2,
+            warnings: [],
+            can_checkout: true,
+          };
+        },
+        update_cart: async () => {
+          multiCalls.push("update_cart");
+          return makeCart(800, 2, 3);
+        },
+      },
+    },
+    signal,
+    multiThread,
+  );
+  assert.deepEqual(multiCalls, ["view_cart"]);
+  assert.equal((multiReply.text.match(/\?/g) ?? []).length, 1);
+  assert.match(multiReply.text, /Which item in your cart/);
+  const multiStored = await saver.getTuple({
+    configurable: { thread_id: multiThread },
+  });
+  assert.equal(
+    (multiStored?.checkpoint.channel_values.thread as { pending: string })
+      .pending,
+    "reference",
+  );
+});
+
+test("milder swap preserves active restrictions, requires explicit selection, inherits quantity, and leaves cart intact on impossible or failed swaps", async () => {
+  const saver = new MemorySaver();
+  const run = createGenieTurn(saver);
+  const threadId = "thread-milder-swap";
+  const events: Array<{ name: string; input: unknown }> = [];
+  let cartState = makeCart(1200, 3, 2);
+  let menuReturnsEmpty = false;
+  let swapShouldFail = false;
+
+  const tools = {
+    ...baseTools(),
+    search_restaurants: async (input: unknown) => {
+      events.push({ name: "search_restaurants", input });
+      return baseTools().search_restaurants();
+    },
+    view_cart: async () => {
+      events.push({ name: "view_cart", input: {} });
+      return cartState;
+    },
+    get_menu: async (input: unknown) => {
+      events.push({ name: "get_menu", input });
+      const { dishes, ...restaurant } = (await baseTools().search_restaurants())
+        .restaurants[0];
+      return {
+        mode: "targeted" as const,
+        restaurant: { ...restaurant, is_open: true },
+        dishes: menuReturnsEmpty
+          ? []
+          : [{ ...dishes[0], eligible: true, exclusion_reasons: [] }],
+      };
+    },
+    update_cart: async (input: {
+      action: string;
+      dish_id?: string;
+      replacement_dish_id?: string;
+      quantity?: number;
+    }) => {
+      events.push({ name: "update_cart", input });
+      if (swapShouldFail) {
+        return {
+          isError: true,
+          content: [{ type: "text", text: "Swap rejected by allergen check." }],
+          _meta: {
+            "twiggy/cart_error": {
+              code: "constraint_violation",
+              message: "Swap rejected by allergen check.",
+            },
+          },
+        };
+      }
+      assert.equal(input.action, "swap");
+      assert.equal(input.dish_id, "D0002");
+      assert.equal(input.replacement_dish_id, "D0001");
+      assert.equal(input.quantity, undefined);
+      cartState = {
+        restaurant: { id: "R001", name: "Crust Corner" },
+        items: [
+          {
+            dish_id: "D0001",
+            name: "Margherita",
+            quantity: 3,
+            unit_price: 300,
+          },
+        ],
+        total: 900,
+        eta_minutes: 25,
+        revision: 3,
+        warnings: [],
+        can_checkout: true,
+      };
+      return cartState;
+    },
+  };
+
+  // Seed active search restrictions (including min_spice/preferred_spice/query/limit to drop on milder swap).
+  await run(
+    [
+      {
+        role: "user",
+        content: "Spicy veg pizza under 450 in 30 min no peanuts",
+      },
+    ],
+    {
+      tools,
+      decide: async () => ({
+        action: "search_restaurants",
+        change: "new",
+        budget_cap_inr: 450,
+        catalogue_query: "pizza",
+        heat: {
+          user_phrase: "spicy",
+          bounds: { min_spice: 4, preferred_spice: 4 },
+        },
+        sort_by: null,
+        input: {
+          dish_type: "veg",
+          max_eta_minutes: 30,
+          exclude_allergens: ["peanut"],
+          limit: 3,
+        },
+      }),
+    },
+    signal,
+    threadId,
+  );
+
+  // Ask for a milder substitute -> preserves hard restrictions, drops min_spice/preferred_spice/query/limit, no write.
+  const suggested = await run(
+    [{ role: "user", content: "Swap it for something less spicy" }],
+    {
+      tools,
+      decide: async () => ({
+        action: "find_substitute",
+        dish_id: null,
+        milder: true,
+        input: { exclude_allergens: ["soy"] },
+      }),
+    },
+    signal,
+    threadId,
+  );
+  assert.deepEqual(events.slice(1), [
+    { name: "view_cart", input: {} },
+    {
+      name: "get_menu",
+      input: {
+        restaurant_id: "R001",
+        reference_dish_id: "D0002",
+        milder: true,
+        max_total: 450,
+        max_eta_minutes: 30,
+        dish_type: "veg",
+        exclude_allergens: ["peanut", "soy"],
+      },
+    },
+  ]);
+  assert.match(suggested.text, /Margherita/);
+  assert.match(suggested.text, /cart is unchanged/i);
+
+  // Bare "Yes" before selecting a replacement must NOT mutate the cart.
+  const prematureYes = await run(
+    [{ role: "user", content: "Yes" }],
+    { tools, decide: async () => ({ action: "confirm_pending" }) },
+    signal,
+    threadId,
+  );
+  assert.match(prematureYes.text, /nothing waiting for confirmation/i);
+  assert.equal(
+    events.filter((event) => event.name === "update_cart").length,
+    0,
+  );
+
+  // Failed swap reports rejection with no false success claim and preserves cart.
+  swapShouldFail = true;
+  const failedSwap = await run(
+    [{ role: "user", content: "Swap it for the first one" }],
+    {
+      tools,
+      decide: async () => ({
+        action: "update_cart",
+        operation: "swap",
+        dish_id: null,
+        position: null,
+        replacement_dish_id: null,
+        replacement_position: 1,
+        quantity: null,
+      }),
+    },
+    signal,
+    threadId,
+  );
+  assert.match(failedSwap.text, /Swap rejected by allergen check/);
+  assert.doesNotMatch(failedSwap.text, /Updated your cart/i);
+  assert.equal(cartState.items[0]!.dish_id, "D0002");
+
+  // Successful selection omits quantity so server inherits the source quantity (3).
+  swapShouldFail = false;
+  const swapped = await run(
+    [{ role: "user", content: "Swap it for the first one" }],
+    {
+      tools,
+      decide: async () => ({
+        action: "update_cart",
+        operation: "swap",
+        dish_id: null,
+        position: null,
+        replacement_dish_id: null,
+        replacement_position: 1,
+        quantity: null,
+      }),
+    },
+    signal,
+    threadId,
+  );
+  assert.match(swapped.text, /3 × Margherita[\s\S]*₹900/);
+  assert.equal(cartState.items[0]!.dish_id, "D0001");
+  assert.equal(cartState.items[0]!.quantity, 3);
+
+  // Impossible swap (zero eligible milder options) clears displayed choices and leaves cart unchanged.
+  menuReturnsEmpty = true;
+  const impossible = await run(
+    [{ role: "user", content: "Swap it for something even less spicy" }],
+    {
+      tools,
+      decide: async () => ({
+        action: "find_substitute",
+        dish_id: null,
+        milder: true,
+        input: {},
+      }),
+    },
+    signal,
+    threadId,
+  );
+  assert.match(impossible.text, /couldn't find an eligible match/i);
+  assert.equal(cartState.items[0]!.dish_id, "D0001");
+  const storedAfterEmpty = await saver.getTuple({
+    configurable: { thread_id: threadId },
+  });
+  assert.deepEqual(
+    (
+      storedAfterEmpty?.checkpoint.channel_values.thread as {
+        displayed: unknown[];
+      }
+    ).displayed,
+    [],
+  );
+
+  // Ambiguous multi-item cart asks which item to replace and sets pending="reference".
+  const multiThread = "thread-milder-multi";
+  const multiCalls: string[] = [];
+  const multiAsk = await run(
+    [{ role: "user", content: "Swap it for something less spicy" }],
+    {
+      tools: {
+        ...tools,
+        view_cart: async () => {
+          multiCalls.push("view_cart");
+          return {
+            restaurant: { id: "R001", name: "Crust Corner" },
+            items: [
+              {
+                dish_id: "D0001",
+                name: "Margherita",
+                quantity: 1,
+                unit_price: 300,
+              },
+              {
+                dish_id: "D0002",
+                name: "Veg Pizza",
+                quantity: 1,
+                unit_price: 400,
+              },
+            ],
+            total: 700,
+            eta_minutes: 25,
+            revision: 2,
+            warnings: [],
+            can_checkout: true,
+          };
+        },
+        get_menu: async () => {
+          multiCalls.push("get_menu");
+          return assert.fail("Unexpected get_menu");
+        },
+      },
+      decide: async () => ({
+        action: "find_substitute",
+        dish_id: null,
+        milder: true,
+        input: {},
+      }),
+    },
+    signal,
+    multiThread,
+  );
+  assert.deepEqual(multiCalls, ["view_cart"]);
+  assert.match(
+    multiAsk.text,
+    /Which item in your cart would you like to replace\?/,
+  );
+  const multiStored = await saver.getTuple({
+    configurable: { thread_id: multiThread },
+  });
+  assert.equal(
+    (multiStored?.checkpoint.channel_values.thread as { pending: string })
+      .pending,
+    "reference",
+  );
+});
+
+test("budget refinement followed by stricter ETA runs fresh searches, retains restrictions, and never invents matches", async () => {
+  const saver = new MemorySaver();
+  const run = createGenieTurn(saver);
+  const threadId = "thread-budget-eta-refine";
+  const searches: unknown[] = [];
+  const tools = {
+    ...baseTools(),
+    search_restaurants: async (input: unknown) => {
+      searches.push(input);
+      if (searches.length < 3) return baseTools().search_restaurants();
+      return {
+        restaurants: [],
+        required_changes: { max_total: 280, max_eta_minutes: 25 },
+      };
+    },
+  };
+
+  await run(
+    [{ role: "user", content: "Spicy veg under 300 no peanuts" }],
+    {
+      tools,
+      decide: async () => ({
+        action: "search_restaurants",
+        change: "new",
+        budget_cap_inr: 300,
+        catalogue_query: null,
+        heat: { user_phrase: "spicy", bounds: { min_spice: 4 } },
+        sort_by: null,
+        input: { dish_type: "veg", exclude_allergens: ["peanut"] },
+      }),
+    },
+    signal,
+    threadId,
+  );
+
+  await run(
+    [{ role: "user", content: "Under 250" }],
+    {
+      tools,
+      decide: async () => ({
+        action: "search_restaurants",
+        change: "refine",
+        budget_cap_inr: 250,
+        catalogue_query: null,
+        heat: null,
+        sort_by: null,
+        input: null,
+      }),
+    },
+    signal,
+    threadId,
+  );
+
+  const empty = await run(
+    [{ role: "user", content: "Within 20 minutes" }],
+    {
+      tools,
+      decide: async () => ({
+        action: "search_restaurants",
+        change: "refine",
+        budget_cap_inr: null,
+        catalogue_query: null,
+        heat: null,
+        sort_by: null,
+        input: { max_eta_minutes: 20 },
+      }),
+    },
+    signal,
+    threadId,
+  );
+
+  assert.deepEqual(searches, [
+    {
+      min_spice: 4,
+      max_total: 300,
+      dish_type: "veg",
+      exclude_allergens: ["peanut"],
+    },
+    {
+      min_spice: 4,
+      max_total: 250,
+      dish_type: "veg",
+      exclude_allergens: ["peanut"],
+    },
+    {
+      min_spice: 4,
+      max_total: 250,
+      max_eta_minutes: 20,
+      dish_type: "veg",
+      exclude_allergens: ["peanut"],
+    },
+  ]);
+  assert.match(empty.text, /couldn't find an eligible match/i);
+  assert.match(empty.text, /₹280 per serving and 25 min for delivery/);
+  assert.doesNotMatch(empty.text, /Margherita|Veg Pizza/);
+  const stored = await saver.getTuple({
+    configurable: { thread_id: threadId },
+  });
+  const thread = stored?.checkpoint.channel_values.thread as {
+    search: unknown;
+    displayed: unknown[];
+  };
+  assert.deepEqual(thread.search, searches[2]);
+  assert.deepEqual(thread.displayed, []);
+});
+
+test("rejected add, swap, and place_order never claim success and redact echoed UUIDs", async () => {
+  const saver = new MemorySaver();
+  const run = createGenieTurn(saver);
+  const threadId = "thread-rejected-writes";
+  const tools = {
+    ...baseTools(),
+    add_to_cart: async () => ({
+      isError: true,
+      content: [
+        { type: "text", text: `Restaurant closed for preview ${previewId1}.` },
+      ],
+    }),
+    update_cart: async () => ({
+      isError: true,
+      content: [{ type: "text", text: "Dish exceeds your ₹300 order cap." }],
+    }),
+    place_order: async () => ({
+      isError: true,
+      content: [
+        {
+          type: "text",
+          text: `Confirmation ${previewId1} is stale. Request a fresh preview.`,
+        },
+      ],
+    }),
+  };
+
+  const badAdd = await run(
+    [{ role: "user", content: "Add D0002" }],
+    {
+      tools,
+      decide: async () => ({
+        action: "add_to_cart",
+        dish_id: "D0002",
+        position: null,
+        quantity: 1,
+      }),
+    },
+    signal,
+    threadId,
+  );
+  assert.match(badAdd.text, /Restaurant closed/);
+  assert.ok(!badAdd.text.includes(previewId1));
+  assert.match(badAdd.text, /\[redacted\]/);
+  assert.doesNotMatch(badAdd.text, /Updated your cart/i);
+
+  const badSwap = await run(
+    [{ role: "user", content: "Swap D0002 for D0001" }],
+    {
+      tools,
+      decide: async () => ({
+        action: "update_cart",
+        operation: "swap",
+        dish_id: "D0002",
+        position: null,
+        replacement_dish_id: "D0001",
+        replacement_position: null,
+        quantity: null,
+      }),
+    },
+    signal,
+    threadId,
+  );
+  assert.match(badSwap.text, /exceeds your ₹300 order cap/);
+  assert.doesNotMatch(badSwap.text, /Updated your cart/i);
+
+  await run(
+    [{ role: "user", content: "Preview my order" }],
+    { tools, decide: async () => ({ action: "preview_order" }) },
+    signal,
+    threadId,
+  );
+  const badPlace = await run(
+    [{ role: "user", content: "Yes" }],
+    { tools, decide: async () => ({ action: "confirm_pending" }) },
+    signal,
+    threadId,
+  );
+  assert.match(badPlace.text, /is stale\. Request a fresh preview/);
+  assert.ok(!badPlace.text.includes(previewId1));
+  assert.match(badPlace.text, /\[redacted\]/);
+  assert.doesNotMatch(badPlace.text, /Order placed!/i);
+  const stored = await saver.getTuple({
+    configurable: { thread_id: threadId },
+  });
+  assert.equal(
+    (stored?.checkpoint.channel_values.thread as { pendingApproval: unknown })
+      .pendingApproval,
+    null,
+  );
+});
+
+test("decline, stale preview after edit, and expired approval block placement", async () => {
+  const saver = new MemorySaver();
+  const run = createGenieTurn(saver);
+  let placements = 0;
+  let expiresAt = futureIso();
+  const tools = {
+    ...baseTools(),
+    preview_order: async () => ({
+      restaurant: { id: "R001", name: "Crust Corner" },
+      items: [
+        { dish_id: "D0002", name: "Veg Pizza", quantity: 2, unit_price: 400 },
+      ],
+      total: 800,
+      eta_minutes: 25,
+      revision: 2,
+      delivery_address_summary: "Bengaluru",
+      expires_at: expiresAt,
+      double_confirmation_required: false,
+      confirmation_id: previewId1,
+    }),
+    place_order: async () => {
+      placements++;
+      return {
+        order_id: orderId,
+        status: "PLACED" as const,
+        total: 800,
+        eta_minutes: 25,
+        can_cancel: true,
+      };
+    },
+  };
+
+  // 1. Decline clears pendingApproval and blocks a later "Yes".
+  const declineThread = "thread-decline-preview";
+  await run(
+    [{ role: "user", content: "Preview" }],
+    { tools, decide: async () => ({ action: "preview_order" }) },
+    signal,
+    declineThread,
+  );
+  const declined = await run(
+    [{ role: "user", content: "No" }],
+    { tools, decide: async () => ({ action: "decline_pending" }) },
+    signal,
+    declineThread,
+  );
+  assert.match(declined.text, /Nothing was changed/);
+  const afterDeclineYes = await run(
+    [{ role: "user", content: "Yes" }],
+    { tools, decide: async () => ({ action: "confirm_pending" }) },
+    signal,
+    declineThread,
+  );
+  assert.match(afterDeclineYes.text, /nothing waiting for confirmation/i);
+  assert.equal(placements, 0);
+
+  // 2. Editing the cart invalidates the preview in thread state.
+  const staleThread = "thread-stale-preview";
+  await run(
+    [{ role: "user", content: "Preview" }],
+    { tools, decide: async () => ({ action: "preview_order" }) },
+    signal,
+    staleThread,
+  );
+  await run(
+    [{ role: "user", content: "Change it to two" }],
+    {
+      tools,
+      decide: async () => ({
+        action: "update_cart",
+        operation: "set_quantity",
+        dish_id: "D0002",
+        position: null,
+        replacement_dish_id: null,
+        replacement_position: null,
+        quantity: 2,
+      }),
+    },
+    signal,
+    staleThread,
+  );
+  const staleYes = await run(
+    [{ role: "user", content: "Yes" }],
+    { tools, decide: async () => ({ action: "confirm_pending" }) },
+    signal,
+    staleThread,
+  );
+  assert.match(staleYes.text, /nothing waiting for confirmation/i);
+  assert.equal(placements, 0);
+
+  // 3. Expired preview is rejected before calling place_order.
+  expiresAt = new Date(Date.now() - 1_000).toISOString();
+  const expiredThread = "thread-expired-preview";
+  await run(
+    [{ role: "user", content: "Preview" }],
+    { tools, decide: async () => ({ action: "preview_order" }) },
+    signal,
+    expiredThread,
+  );
+  const expiredYes = await run(
+    [{ role: "user", content: "Yes" }],
+    { tools, decide: async () => ({ action: "confirm_pending" }) },
+    signal,
+    expiredThread,
+  );
+  assert.match(expiredYes.text, /expired/i);
+  assert.equal(placements, 0);
+  const expiredStored = await saver.getTuple({
+    configurable: { thread_id: expiredThread },
+  });
+  assert.equal(
+    (
+      expiredStored?.checkpoint.channel_values.thread as {
+        pendingApproval: unknown;
+      }
+    ).pendingApproval,
+    null,
+  );
+});
+
+test("₹2,000 places with one approval and ₹2,001 requires two approvals (with stage-2 decline safety)", async () => {
+  const saver = new MemorySaver();
+  const run = createGenieTurn(saver);
+
+  // Exact ₹2,000 boundary -> 1 approval.
+  const exact2000Calls: string[] = [];
+  const exact2000Tools = {
+    ...baseTools(),
+    preview_order: async () => ({
+      restaurant: { id: "R001", name: "Crust Corner" },
+      items: [
+        { dish_id: "D0002", name: "Veg Pizza", quantity: 5, unit_price: 400 },
+      ],
+      total: 2000,
+      eta_minutes: 30,
+      revision: 3,
+      delivery_address_summary: "Bengaluru",
+      expires_at: futureIso(),
+      double_confirmation_required: false,
+      confirmation_id: previewId1,
+    }),
+    place_order: async ({ confirmation_id }: { confirmation_id: string }) => {
+      exact2000Calls.push(confirmation_id);
+      return {
+        order_id: orderId,
+        status: "PLACED" as const,
+        total: 2000,
+        eta_minutes: 30,
+        can_cancel: true,
+      };
+    },
+  };
+  const thread2000 = "thread-exact-2000";
+  const p2000 = await run(
+    [{ role: "user", content: "Checkout" }],
+    {
+      tools: exact2000Tools,
+      decide: async () => ({ action: "preview_order" }),
+    },
+    signal,
+    thread2000,
+  );
+  assert.doesNotMatch(p2000.text, /two separate approvals/i);
+  assert.ok(!p2000.text.includes(previewId1));
+  const placed2000 = await run(
+    [{ role: "user", content: "Yes" }],
+    {
+      tools: exact2000Tools,
+      decide: async () => ({ action: "confirm_pending" }),
+    },
+    signal,
+    thread2000,
+  );
+  assert.deepEqual(exact2000Calls, [previewId1]);
+  assert.match(placed2000.text, /Order placed! Total ₹2000/);
+
+  // Exact ₹2,001 boundary -> 2 approvals, plus declining stage 2 places zero orders.
+  const exact2001Calls: string[] = [];
+  const exact2001Tools = {
+    ...baseTools(),
+    preview_order: async () => ({
+      restaurant: { id: "R001", name: "Crust Corner" },
+      items: [
+        { dish_id: "D0002", name: "Veg Pizza", quantity: 1, unit_price: 2001 },
+      ],
+      total: 2001,
+      eta_minutes: 30,
+      revision: 4,
+      delivery_address_summary: "Bengaluru",
+      expires_at: futureIso(),
+      double_confirmation_required: true,
+      confirmation_id: previewId1,
+    }),
+    place_order: async ({ confirmation_id }: { confirmation_id: string }) => {
+      exact2001Calls.push(confirmation_id);
+      if (confirmation_id === previewId1) {
+        return {
+          status: "additional_confirmation_required" as const,
+          confirmation_id: previewId2,
+          total: 2001,
+          expires_at: futureIso(),
+        };
+      }
+      return {
+        order_id: orderId,
+        status: "PLACED" as const,
+        total: 2001,
+        eta_minutes: 30,
+        can_cancel: true,
+      };
+    },
+  };
+  const thread2001Decline = "thread-exact-2001-decline";
+  await run(
+    [{ role: "user", content: "Checkout" }],
+    {
+      tools: exact2001Tools,
+      decide: async () => ({ action: "preview_order" }),
+    },
+    signal,
+    thread2001Decline,
+  );
+  const stage1 = await run(
+    [{ role: "user", content: "Yes" }],
+    {
+      tools: exact2001Tools,
+      decide: async () => ({ action: "confirm_pending" }),
+    },
+    signal,
+    thread2001Decline,
+  );
+  assert.match(stage1.text, /Second approval required for your ₹2001 order/);
+  assert.ok(!stage1.text.includes(previewId1));
+  assert.ok(!stage1.text.includes(previewId2));
+  assert.deepEqual(exact2001Calls, [previewId1]);
+
+  const declineStage2 = await run(
+    [{ role: "user", content: "No" }],
+    {
+      tools: exact2001Tools,
+      decide: async () => ({ action: "decline_pending" }),
+    },
+    signal,
+    thread2001Decline,
+  );
+  assert.match(declineStage2.text, /Nothing was changed/);
+  assert.deepEqual(exact2001Calls, [previewId1]);
+
+  // Complete ₹2,001 flow with two explicit approvals.
+  exact2001Calls.length = 0;
+  const thread2001Place = "thread-exact-2001-place";
+  await run(
+    [{ role: "user", content: "Checkout" }],
+    {
+      tools: exact2001Tools,
+      decide: async () => ({ action: "preview_order" }),
+    },
+    signal,
+    thread2001Place,
+  );
+  await run(
+    [{ role: "user", content: "Yes" }],
+    {
+      tools: exact2001Tools,
+      decide: async () => ({ action: "confirm_pending" }),
+    },
+    signal,
+    thread2001Place,
+  );
+  const stage2 = await run(
+    [{ role: "user", content: "Yes" }],
+    {
+      tools: exact2001Tools,
+      decide: async () => ({ action: "confirm_pending" }),
+    },
+    signal,
+    thread2001Place,
+  );
+  assert.deepEqual(exact2001Calls, [previewId1, previewId2]);
+  assert.match(stage2.text, /Order placed! Total ₹2001/);
+});
+
+test("interruption before a write clears pendingApproval and prevents accidental placement", async () => {
+  const saver = new MemorySaver();
+  const run = createGenieTurn(saver);
+  const threadId = "thread-abort-before-write";
+  let placements = 0;
+  const tools = {
+    ...baseTools(),
+    place_order: async () => {
+      placements++;
+      return {
+        order_id: orderId,
+        status: "PLACED" as const,
+        total: 800,
+        eta_minutes: 25,
+        can_cancel: true,
+      };
+    },
+  };
+
+  await run(
+    [{ role: "user", content: "Checkout" }],
+    { tools, decide: async () => ({ action: "preview_order" }) },
+    signal,
+    threadId,
+  );
+
+  const aborted = new AbortController();
+  await assert.rejects(
+    run(
+      [{ role: "user", content: "Yes" }],
+      {
+        tools,
+        decide: async () => {
+          aborted.abort();
+          return { action: "confirm_pending" };
+        },
+      },
+      aborted.signal,
+      threadId,
+    ),
+  );
+  assert.equal(placements, 0);
+
+  const stored = await saver.getTuple({
+    configurable: { thread_id: threadId },
+  });
+  assert.equal(
+    (stored?.checkpoint.channel_values.thread as { pendingApproval: unknown })
+      .pendingApproval,
+    null,
+  );
+
+  const afterAbortYes = await run(
+    [{ role: "user", content: "Yes" }],
+    { tools, decide: async () => ({ action: "confirm_pending" }) },
+    signal,
+    threadId,
+  );
+  assert.match(afterAbortYes.text, /nothing waiting for confirmation/i);
+  assert.equal(placements, 0);
+});
+
+test("uncertain writes reconcile authoritative state without retrying or duplicating orders", async () => {
+  const saver = new MemorySaver();
+  const run = createGenieTurn(saver);
+
+  // 1. place_order throws after committing -> reconciles get_order_history, sets lastOrderId, never retries.
+  const placedEvents: string[] = [];
+  let placeAttempts = 0;
+  const landedTools = {
+    ...baseTools(),
+    place_order: async () => {
+      placedEvents.push("place_order");
+      placeAttempts++;
+      throw new Error("socket hang up");
+    },
+    get_order_history: async () => {
+      placedEvents.push("get_order_history");
+      return {
+        orders: [
+          {
+            order_id: orderId,
+            placed_at: new Date().toISOString(),
+            restaurant: { id: "R001", name: "Crust Corner" },
+            items: [
+              {
+                dish_id: "D0002",
+                name: "Veg Pizza",
+                quantity: 2,
+                unit_price: 400,
+              },
+            ],
+            total: 800,
+            status: "PLACED" as const,
+          },
+        ],
+      };
+    },
+  };
+  const landedThread = "thread-uncertain-place-landed";
+  await run(
+    [{ role: "user", content: "Checkout" }],
+    { tools: landedTools, decide: async () => ({ action: "preview_order" }) },
+    signal,
+    landedThread,
+  );
+  const reconciled = await run(
+    [{ role: "user", content: "Yes" }],
+    { tools: landedTools, decide: async () => ({ action: "confirm_pending" }) },
+    signal,
+    landedThread,
+  );
+  assert.deepEqual(placedEvents, ["place_order", "get_order_history"]);
+  assert.equal(placeAttempts, 1);
+  assert.match(reconciled.text, /appears to be placed/i);
+  assert.match(reconciled.text, /did not retry/i);
+  const landedStored = await saver.getTuple({
+    configurable: { thread_id: landedThread },
+  });
+  const landedState = landedStored?.checkpoint.channel_values.thread as {
+    pendingApproval: unknown;
+    lastOrderId: string | null;
+  };
+  assert.equal(landedState.pendingApproval, null);
+  assert.equal(landedState.lastOrderId, orderId);
+
+  // Subsequent "Yes" cannot place a duplicate order.
+  await run(
+    [{ role: "user", content: "Yes" }],
+    { tools: landedTools, decide: async () => ({ action: "confirm_pending" }) },
+    signal,
+    landedThread,
+  );
+  assert.equal(placeAttempts, 1);
+
+  // 2. place_order throws and order is not in history -> clears approval and instructs manual check.
+  let missingAttempts = 0;
+  const missingTools = {
+    ...baseTools(),
+    place_order: async () => {
+      missingAttempts++;
+      throw new Error("timeout");
+    },
+    get_order_history: async () => ({ orders: [] }),
+  };
+  const missingThread = "thread-uncertain-place-missing";
+  await run(
+    [{ role: "user", content: "Checkout" }],
+    { tools: missingTools, decide: async () => ({ action: "preview_order" }) },
+    signal,
+    missingThread,
+  );
+  const unknownOutcome = await run(
+    [{ role: "user", content: "Yes" }],
+    {
+      tools: missingTools,
+      decide: async () => ({ action: "confirm_pending" }),
+    },
+    signal,
+    missingThread,
+  );
+  assert.equal(missingAttempts, 1);
+  assert.match(
+    unknownOutcome.text,
+    /couldn't confirm whether your order was placed/i,
+  );
+  assert.match(unknownOutcome.text, /didn't retry/i);
+
+  // 3. Uncertain cart write reconciles via view_cart without retrying.
+  const cartEvents: string[] = [];
+  const uncertainCartTools = {
+    ...baseTools(),
+    add_to_cart: async () => {
+      cartEvents.push("add_to_cart");
+      throw new Error("connection reset");
+    },
+    view_cart: async () => {
+      cartEvents.push("view_cart");
+      return makeCart(400, 1, 1);
+    },
+  };
+  const cartReply = await run(
+    [{ role: "user", content: "Add D0002" }],
+    {
+      tools: uncertainCartTools,
+      decide: async () => ({
+        action: "add_to_cart",
+        dish_id: "D0002",
+        position: null,
+        quantity: 1,
+      }),
+    },
+    signal,
+    "thread-uncertain-cart",
+  );
+  assert.deepEqual(cartEvents, ["add_to_cart", "view_cart"]);
+  assert.match(
+    cartReply.text,
+    /checked your current cart instead and did not retry/i,
+  );
+  assert.match(cartReply.text, /Veg Pizza/);
 });

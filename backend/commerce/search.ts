@@ -75,7 +75,7 @@ export async function searchRestaurants(
       max_total,
       max_eta_minutes,
     });
-    const reference = scope?.referenceId
+    const referenceRow = scope?.referenceId
       ? (
           await db
             .select({
@@ -93,6 +93,17 @@ export async function searchRestaurants(
               ),
             )
         )[0]
+      : undefined;
+    const reference = referenceRow
+      ? candidateSchema
+          .pick({
+            dish_id: true,
+            restaurant_id: true,
+            dish_name: true,
+            veg_type: true,
+            spice_level: true,
+          })
+          .parse(referenceRow)
       : undefined;
     if (scope?.referenceId && !reference)
       throw new OrderingConstraintError(
