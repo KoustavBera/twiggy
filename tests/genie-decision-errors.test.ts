@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { createGroq } from "@ai-sdk/groq";
 import { decideGenieTurn } from "../backend/genie/graph";
 import { genieErrorDetails } from "../backend/genie/diagnostics";
-import { parseGroqQuota } from "../backend/genie/quota";
+import { groqQuotaWaitMs, parseGroqQuota } from "../backend/genie/quota";
 import { emptyThread } from "../backend/genie/thread-state";
 
 const messages = [
@@ -117,11 +117,47 @@ test("Groq 429 preserves its status and reads only safe quota headers without re
 
 test("a 429 without a valid Retry-After uses a short cooldown even without quota counters", () => {
   const now = new Date("2026-12-27T16:50:00Z");
-  assert.equal(parseGroqQuota(undefined, now, true)?.retryAfterSeconds, 30);
+  assert.equal(parseGroqQuota(undefined, now, true)?.retryAfterSeconds, 5);
   assert.equal(
     parseGroqQuota({ "retry-after": "untrusted" }, now, true)
       ?.retryAfterSeconds,
-    30,
+    5,
   );
   assert.equal(parseGroqQuota({ "retry-after": "42" }, now), null);
+});
+
+test("successful replies use the longest depleted quota window before another send", () => {
+  const headers = {
+    "x-ratelimit-remaining-requests": "0",
+    "x-ratelimit-reset-requests": "2m59.56s",
+    "x-ratelimit-remaining-tokens": "0",
+    "x-ratelimit-reset-tokens": "7.66s",
+  };
+  assert.equal(groqQuotaWaitMs(parseGroqQuota(headers)!), 179_560);
+  assert.equal(
+    groqQuotaWaitMs(
+      parseGroqQuota({
+        ...headers,
+        "x-ratelimit-remaining-requests": "47",
+      })!,
+    ),
+    7_660,
+  );
+  assert.equal(
+    parseGroqQuota(headers, new Date(), true)?.retryAfterSeconds,
+    180,
+  );
+  assert.equal(
+    groqQuotaWaitMs(
+      parseGroqQuota(
+        {
+          ...headers,
+          "retry-after": "9",
+        },
+        new Date(),
+        true,
+      )!,
+    ),
+    9_000,
+  );
 });

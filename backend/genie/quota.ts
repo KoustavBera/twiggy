@@ -57,6 +57,41 @@ function parseResetHeader(
   return parsed.success ? parsed.data : null;
 }
 
+function resetTimeMs(duration: string | null): number {
+  const match =
+    /^(?:(\d+(?:\.\d+)?)h)?(?:(\d+(?:\.\d+)?)m)?(?:(\d+(?:\.\d+)?)s)?(?:(\d+(?:\.\d+)?)ms)?$/.exec(
+      duration ?? "",
+    );
+  if (!match) return 0;
+  const [, hours = "0", minutes = "0", seconds = "0", milliseconds = "0"] =
+    match;
+  const waitMs = Math.ceil(
+    Number(hours) * 3_600_000 +
+      Number(minutes) * 60_000 +
+      Number(seconds) * 1_000 +
+      Number(milliseconds),
+  );
+  return Number.isSafeInteger(waitMs + Date.now()) ? waitMs : 0;
+}
+
+function depletedQuotaWaitMs(
+  quota: Pick<
+    GroqQuota,
+    "remainingRequests" | "remainingTokens" | "resetRequests" | "resetTokens"
+  >,
+): number {
+  return Math.max(
+    quota.remainingRequests === 0 ? resetTimeMs(quota.resetRequests) : 0,
+    quota.remainingTokens === 0 ? resetTimeMs(quota.resetTokens) : 0,
+  );
+}
+
+export function groqQuotaWaitMs(quota: GroqQuota): number {
+  return quota.retryAfterSeconds === undefined
+    ? depletedQuotaWaitMs(quota)
+    : quota.retryAfterSeconds * 1_000;
+}
+
 /**
  * Extracts Groq operational rate-limit headers from a Genie LLM response.
  * Only request/token quota metadata is captured — never billing secrets or keys.
@@ -67,12 +102,6 @@ export function parseGroqQuota(
   rateLimited = false,
 ): GroqQuota | null {
   const retryAfter = parseIntHeader(headers, "retry-after", 0);
-  const retryAfterSeconds = rateLimited
-    ? retryAfter !== null &&
-      Number.isSafeInteger(now.getTime() + retryAfter * 1000)
-      ? retryAfter
-      : 30
-    : undefined;
   const remainingRequests = parseIntHeader(
     headers,
     "x-ratelimit-remaining-requests",
@@ -91,6 +120,19 @@ export function parseGroqQuota(
   );
   const limitTokens = parseIntHeader(headers, "x-ratelimit-limit-tokens", 1);
   const resetTokens = parseResetHeader(headers, "x-ratelimit-reset-tokens");
+
+  const depletedWaitMs = depletedQuotaWaitMs({
+    remainingRequests,
+    remainingTokens,
+    resetRequests,
+    resetTokens,
+  });
+  const retryAfterSeconds = rateLimited
+    ? retryAfter !== null &&
+      Number.isSafeInteger(now.getTime() + retryAfter * 1000)
+      ? retryAfter
+      : Math.ceil(depletedWaitMs / 1000) || 5
+    : undefined;
 
   if (
     retryAfterSeconds === undefined &&

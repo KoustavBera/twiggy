@@ -26,7 +26,11 @@ import {
   type AvatarPreference,
 } from "../backend/contracts/avatar";
 import type { OrderingProfile } from "../backend/contracts/profile";
-import { groqQuotaSchema, type GroqQuota } from "../backend/genie/quota";
+import {
+  groqQuotaSchema,
+  groqQuotaWaitMs,
+  type GroqQuota,
+} from "../backend/genie/quota";
 import { AuthScreen, type AuthUser } from "./auth-screen";
 import { CartPanel, useCartPanel } from "./cart-panel";
 import {
@@ -164,7 +168,7 @@ function Conversation({
 }: {
   conversationId: string;
   initialMessages: UIMessage[];
-  onComplete: () => void;
+  onComplete: (succeeded: boolean) => void;
   onCartMutated: (placedOrder: boolean) => void;
   focusSignal: number;
   prefillRequest: { text: string; seq: number } | null;
@@ -185,8 +189,8 @@ function Conversation({
       id: conversationId,
       messages: initialMessages,
       transport,
-      onFinish: ({ message }) => {
-        onComplete();
+      onFinish: ({ message, isAbort, isDisconnect, isError, finishReason }) => {
+        onComplete(!isAbort && !isDisconnect && !isError && finishReason !== "error");
         const parts = message.parts ?? [];
         const mutated = parts.some(
           (part) =>
@@ -604,12 +608,15 @@ export function Genie() {
     });
   }, [cooldownUntil]);
 
+  function pauseSending(waitMs: number) {
+    if (waitMs <= 0) return;
+    const until = Date.now() + waitMs;
+    setCooldownUntil((current) => Math.max(current ?? 0, until));
+  }
+
   function receiveQuota(next: GroqQuota) {
     setQuota(next);
-    const seconds = next.retryAfterSeconds;
-    if (seconds !== undefined) {
-      setCooldownUntil(seconds > 0 ? Date.now() + seconds * 1000 : null);
-    }
+    pauseSending(groqQuotaWaitMs(next));
   }
   const [prefillRequest, setPrefillRequest] = useState<{
     text: string;
@@ -1261,7 +1268,10 @@ export function Genie() {
           key={conversationId + ":" + chatVersion}
           conversationId={conversationId}
           initialMessages={activeMessages}
-          onComplete={historyChanged}
+          onComplete={(succeeded) => {
+            if (succeeded) pauseSending(2_000);
+            historyChanged();
+          }}
           onCartMutated={(placed) => {
             if (placed) invalidateCachedOrders();
             cartPanel.sync();
