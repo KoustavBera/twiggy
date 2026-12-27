@@ -11,12 +11,52 @@ const allergens = [
   "tree_nut",
 ] as const;
 
-export const evalTokenRequestSchema = z.looseObject({
+export const catalogueCities = [
+  "Bengaluru",
+  "Chennai",
+  "Delhi",
+  "Hyderabad",
+  "Mumbai",
+  "Pune",
+] as const;
+
+const supportedCitySet = new Set(
+  catalogueCities.map((city) => city.toLowerCase()),
+);
+
+export function validateProfileFields(
+  value: { city: string; allergens: string[] },
+  ctx: z.RefinementCtx,
+) {
+  if (!supportedCitySet.has(value.city.trim().toLowerCase())) {
+    ctx.addIssue({
+      code: "custom",
+      path: ["city"],
+      message: `Unsupported city. Supported cities: ${catalogueCities.join(", ")}`,
+    });
+  }
+  if (new Set(value.allergens).size !== value.allergens.length) {
+    ctx.addIssue({
+      code: "custom",
+      path: ["allergens"],
+      message: "Allergens must not contain duplicates",
+    });
+  }
+}
+
+export const evalTokenBaseSchema = z.strictObject({
   diet: z.enum(diets),
   allergens: z.array(z.enum(allergens)),
   city: z.string().trim().min(1),
-  budget: z.number().nonnegative().describe("Default budget in INR"),
+  budget: z.number().finite().nonnegative().describe("Default budget in INR"),
 });
+
+export const evalTokenRequestSchema = evalTokenBaseSchema.superRefine(
+  validateProfileFields,
+);
+
+export const evalTokenRequestSchema =
+  evalTokenBaseSchema.superRefine(validateProfileFields);
 
 export const evalTokenResponseSchema = z.strictObject({
   token: z.string().min(1),

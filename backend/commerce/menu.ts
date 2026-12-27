@@ -82,6 +82,7 @@ export async function getMenu(userId: string, input: unknown) {
     const rows = await db
       .select({
         id: dishes.id,
+        restaurant_id: dishes.restaurant_id,
         name: dishes.name,
         price: dishes.price,
         eta_minutes: dishEtaMinutes(constraints.destination),

@@ -32,15 +32,24 @@ function scoreCandidate(
   row: SearchCandidate,
   terms: string[],
   preferredSpice?: number,
+  dishOnlyTerms = false,
 ) {
   let relevance = 0;
   if (terms.length) {
     const dish = new Set(searchWords(row.dish_name));
-    const other = new Set(searchWords(`${row.restaurant_name} ${row.cuisine}`));
-    if (terms.some((term) => !dish.has(term) && !other.has(term))) return null;
-    relevance =
-      0.5 +
-      (0.5 * terms.filter((term) => dish.has(term)).length) / terms.length;
+    if (dishOnlyTerms) {
+      if (terms.some((term) => !dish.has(term))) return null;
+      relevance = 1;
+    } else {
+      const other = new Set(
+        searchWords(`${row.restaurant_name} ${row.cuisine}`),
+      );
+      if (terms.some((term) => !dish.has(term) && !other.has(term)))
+        return null;
+      relevance =
+        0.5 +
+        (0.5 * terms.filter((term) => dish.has(term)).length) / terms.length;
+    }
   }
 
   const spiceFit =
@@ -63,6 +72,8 @@ type RestaurantMatch = {
   city: string;
   rating: number;
   dishes: z.input<typeof dishMatchSchema>[];
+  total_matches: number;
+  has_more: boolean;
 };
 
 export function groupRankedDishes(
@@ -81,12 +92,16 @@ export function groupRankedDishes(
         city: row.city,
         rating: row.restaurant_rating,
         dishes: [],
+        total_matches: 0,
+        has_more: false,
       };
       groups.set(group.id, group);
     }
+    group.total_matches += 1;
     if (group.dishes.length < sqlRanking.dishesPerRestaurant) {
       group.dishes.push({
         id: row.dish_id,
+        restaurant_id: row.restaurant_id,
         name: row.dish_name,
         price: row.price,
         eta_minutes: row.eta_minutes,
@@ -96,6 +111,9 @@ export function groupRankedDishes(
         allergens: row.allergens,
       });
     }
+  }
+  for (const group of groups.values()) {
+    group.has_more = group.total_matches > group.dishes.length;
   }
   return { restaurants: [...groups.values()] };
 }
@@ -124,9 +142,15 @@ export function rankKeywordCandidates(
 ) {
   const terms = [...new Set(searchWords(options.query ?? ""))];
   if (options.query && !terms.length) return [];
+  const dishOnlyTerms = Boolean(options.restaurant_name);
   return rows
     .flatMap((row) => {
-      const score = scoreCandidate(row, terms, options.preferred_spice);
+      const score = scoreCandidate(
+        row,
+        terms,
+        options.preferred_spice,
+        dishOnlyTerms,
+      );
       return score === null ? [] : [{ row, score }];
     })
     .sort(
@@ -145,20 +169,44 @@ export function rankSearchResults(
   return groupRankedDishes(rankKeywordCandidates(rows, options), options.limit);
 }
 
+function stripWordPhrase(
+  words: readonly string[],
+  phrase: readonly string[],
+): string[] {
+  if (!phrase.length || phrase.length > words.length) return [...words];
+  const result: string[] = [];
+  for (let i = 0; i < words.length;) {
+    const matches =
+      i + phrase.length <= words.length &&
+      phrase.every((token, offset) => words[i + offset] === token);
+    if (matches) {
+      i += phrase.length;
+    } else {
+      result.push(words[i]!);
+      i += 1;
+    }
+  }
+  return result;
+}
+
 export function filterMixedCandidates(
   rows: readonly SearchCandidate[],
   keywords: readonly string[],
 ) {
   return rows.filter((row) => {
-    let required = ` ${keywords.join(" ")} `;
-    // Separate full venue and multiword cuisine names from dish requirements.
-    for (const label of [row.restaurant_name, row.cuisine]) {
-      const phrase = searchWords(label);
-      if (phrase.length > 1)
-        required = required.replace(` ${phrase.join(" ")} `, " ");
+    let required = keywords.flatMap((word) => searchWords(word));
+    // Separate full venue names and multiword cuisine phrases from dish
+    // requirements while keeping single-word cuisines (e.g. "Biryani") strict.
+    const venuePhrase = searchWords(row.restaurant_name);
+    if (venuePhrase.length) {
+      required = stripWordPhrase(required, venuePhrase);
+    }
+    const cuisinePhrase = searchWords(row.cuisine);
+    if (cuisinePhrase.length > 1) {
+      required = stripWordPhrase(required, cuisinePhrase);
     }
     const dishTerms = new Set(searchWords(row.dish_name));
-    return searchWords(required).every((word) => dishTerms.has(word));
+    return required.every((word) => dishTerms.has(word));
   });
 }
 
@@ -237,11 +285,14 @@ export function requiredChanges(
     eta = options.max_eta_minutes;
   const terms = searchWords(options.query ?? "");
   if (options.query && !terms.length) return;
+  const dishOnlyTerms = Boolean(options.restaurant_name);
   const pairs = rows
     .filter((row) => {
       const words = new Set(
         searchWords(
-          [row.dish_name, row.restaurant_name, row.cuisine].join(" "),
+          dishOnlyTerms
+            ? row.dish_name
+            : [row.dish_name, row.restaurant_name, row.cuisine].join(" "),
         ),
       );
       return terms.every((term) => words.has(term));

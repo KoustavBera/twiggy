@@ -3,9 +3,9 @@ import {
   type AddToCartArguments,
   type UpdateCartArguments,
 } from "../contracts/cart";
-import { searchArgumentsSchema } from "../contracts/search";
+import { searchArgumentsSchema, searchFieldsSchema } from "../contracts/search";
 
-export const searchField = searchArgumentsSchema.keyof();
+export const searchField = searchFieldsSchema.keyof();
 type SearchField = z.infer<typeof searchField>;
 type SearchFilters = z.output<typeof searchArgumentsSchema>;
 
@@ -109,30 +109,49 @@ export function appendRecentTurn(
   return next.slice(-maxMessages);
 }
 
+export type DisplayedDish = {
+  dishId: string;
+  dishName: string;
+  restaurantId: string;
+  restaurantName: string;
+  price?: number;
+  etaMinutes?: number;
+  spiceLevel?: number;
+  vegType?: "veg" | "egg" | "nonveg";
+  jainFriendly?: boolean;
+};
+
+export type RecentOrder = {
+  orderId: string;
+  restaurantName: string;
+  total: number;
+  status: string;
+  placedAt: string;
+};
+
 export type ThreadState = {
   search: SearchFilters | null;
-  displayed: {
-    dishId: string;
-    dishName: string;
-    restaurantId: string;
-    restaurantName: string;
-  }[];
+  displayed: DisplayedDish[];
+  activeRestaurant?: { id: string; name: string } | null;
   topic: "search" | "menu" | "cart" | "order" | null;
   pending: (typeof topics)[number] | null;
   pendingApproval?: PendingApproval | null;
   pendingSwapDishId?: string | null;
   lastOrderId?: string | null;
+  recentOrders?: RecentOrder[];
   recentTurns?: RecentTurn[];
 };
 
 export const emptyThread: ThreadState = {
   search: null,
   displayed: [],
+  activeRestaurant: null,
   topic: null,
   pending: null,
   pendingApproval: null,
   pendingSwapDishId: null,
   lastOrderId: null,
+  recentOrders: [],
   recentTurns: [],
 };
 
@@ -167,11 +186,19 @@ export function summarizeThreadForModel(thread: ThreadState) {
   return {
     search: thread.search,
     displayed: thread.displayed,
+    activeRestaurant: thread.activeRestaurant ?? null,
     topic: thread.topic,
     pending: thread.pending,
     pendingApproval,
     pendingSwap: Boolean(thread.pendingSwapDishId),
     hasLastOrder: Boolean(thread.lastOrderId),
+    recentOrders: (thread.recentOrders ?? []).map((order, index) => ({
+      position: index + 1,
+      restaurantName: order.restaurantName,
+      total: order.total,
+      status: order.status,
+      placedAt: order.placedAt,
+    })),
     recentTurns: thread.recentTurns ?? [],
   };
 }

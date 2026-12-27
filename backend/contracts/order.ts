@@ -43,7 +43,20 @@ export const placeOrderOutputSchema = z
     confirmation_id: additionalApprovalSchema.shape.confirmation_id.optional(),
     expires_at: additionalApprovalSchema.shape.expires_at.optional(),
   })
-  .refine((result) => placeOrderResultSchema.safeParse(result).success);
+  .superRefine((result, ctx) => {
+    const parsed = placeOrderResultSchema.safeParse(result);
+    if (!parsed.success) {
+      for (const issue of parsed.error.issues) {
+        ctx.addIssue({
+          code: "custom",
+          path: issue.path,
+          message:
+            issue.message ||
+            "Fields do not match the place_order status variant",
+        });
+      }
+    }
+  });
 
 export const orderLookupSchema = z.strictObject({ order_id: z.uuid() });
 
@@ -84,6 +97,8 @@ export const orderHistorySchema = z.strictObject({
         restaurant: cartSnapshotSchema.shape.restaurant.unwrap(),
         items: cartSnapshotSchema.shape.items,
         total: placedOrderSchema.shape.total,
+        eta_minutes: placedOrderSchema.shape.eta_minutes.optional(),
+        cancelled_at: orderTrackingSchema.shape.cancelled_at.optional(),
         status: orderTrackingSchema.shape.status,
       }),
     )

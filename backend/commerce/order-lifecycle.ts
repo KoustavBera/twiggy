@@ -109,6 +109,8 @@ export async function readOrderHistory(userId: string, limit: number) {
         restaurant: order.quote.order.restaurant,
         items: order.quote.order.items,
         total: order.quote.order.total,
+        eta_minutes: order.quote.order.eta_minutes,
+        cancelled_at: order.cancelledAt?.toISOString() ?? null,
         status: orderProgress(order, now).status,
       })),
     });

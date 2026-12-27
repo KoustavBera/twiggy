@@ -2,11 +2,17 @@ import { z } from "zod";
 import {
   changesSchema,
   dishMatchSchema,
-  searchArgumentsSchema,
+  searchFieldsSchema,
+  validateSpiceBounds,
 } from "./search";
 
-export const menuArgumentsSchema = searchArgumentsSchema
-  .omit({ limit: true })
+export const menuArgumentsSchema = searchFieldsSchema
+  .omit({
+    limit: true,
+    cuisine: true,
+    min_rating: true,
+    restaurant_name: true,
+  })
   .extend({
     reference_dish_id: z
       .string()
@@ -23,7 +29,8 @@ export const menuArgumentsSchema = searchArgumentsSchema
       .string()
       .regex(/^R\d{3}$/)
       .describe("Original catalogue restaurant ID such as R001"),
-  });
+  })
+  .superRefine(validateSpiceBounds);
 
 export const exclusionReasonSchema = z.enum([
   "city_mismatch",

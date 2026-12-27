@@ -28,7 +28,7 @@ export const addToCartArgumentsSchema = z.strictObject({
         .nullable()
         .optional()
         .describe(
-          "Order total cap in INR, inclusive. Null removes the order cap",
+          "ENTIRE CART total cap in INR, inclusive (NOT per-serving dish price). Null removes the order cap",
         ),
       max_eta_minutes: requestConstraintsSchema.shape.max_eta_minutes
         .unwrap()

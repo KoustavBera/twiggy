@@ -28,3 +28,11 @@ Before Gate 2.7, require fresh evidence for each recommendation, including chang
 Search and targeted menu outputs can include optional `required_changes` on empty results. This contains only hypothetical `max_total` in INR per serving and/or `max_eta_minutes` from one matching row. The original result list remains empty. A separate diagnostic read checks the same city, open status, diet, allergens, venue, attributes and literal terms without the two adjustable caps. It never supplies dishes to ranking, display or checkout. Prefer fewer changes, then lower budget and shorter ETA. Never combine minima from different dishes. Skip this diagnosis for reference substitutions and ambiguous legacy semantic terms. Absent evidence, ask about another dish.
 
 Genie lists actual per-serving price, ETA, heat, dish type and catalogue tags for each displayed eligible choice. Empty tags carry no medical assurance. A hypothetical change never modifies search state or the cart. Require a user refinement and a new search.
+
+## Schema hardening amendment · 27 December 2026
+
+- Added optional `restaurant_name` on `search_restaurants` so dish keywords (`query`) and venue names are filtered separately in SQL. When `restaurant_name` is set, `query` terms match strictly against `dish_name` (and `requiredChanges()` follows the same rule). Legacy combined `query` callers retain cross-field matching.
+- Enforced spice-range consistency (`min_spice <= max_spice`, `min_spice <= preferred_spice <= max_spice`) on both `searchArgumentsSchema` and `menuArgumentsSchema`, and omitted venue-level fields (`cuisine`, `min_rating`, `restaurant_name`) from `menuArgumentsSchema`.
+- Added optional `restaurant_id` on `dishMatchSchema`, optional `total_matches` / `has_more` on `searchResultsSchema.restaurants[*]`, and optional `eta_minutes` / `cancelled_at` on `orderHistorySchema.orders[*]`.
+- Hardened `evalTokenRequestSchema` and `evalOrderingProfileSchema` to `strictObject` with duplicate-allergen rejection and case-insensitive city validation against the 6 supported catalogue cities.
+- Kept `max_total` on `/mcp` for backwards compatibility and sharpened tool descriptions to distinguish per-serving dish price (`search_restaurants`/`get_menu`) from entire cart total (`add_to_cart.constraints`).

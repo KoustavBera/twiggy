@@ -78,6 +78,13 @@
       "when": 1798243200010,
       "tag": "0010_profile_avatar",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1798243200011,
+      "tag": "0011_schema_hardening",
+      "breakpoints": true
     }
   ]
 }

@@ -170,11 +170,12 @@ test("Genie renderer excludes ineligible dishes in 4.2g cases", async () => {
           seenThreads.push(thread);
           return {
             action: "get_menu",
-            budget_cap_inr: null,
-            catalogue_query: null,
+            restaurant_id: item.restaurant_id,
+            max_dish_price_inr: null,
+            dish_query: null,
             heat: null,
             sort_by: null,
-            input: { restaurant_id: item.restaurant_id },
+            input: null,
           };
         },
         tools: {

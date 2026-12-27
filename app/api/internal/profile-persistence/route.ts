@@ -1,4 +1,4 @@
-import { evalTokenRequestSchema } from "../../../../backend/contracts/gate1";
+import { evalTokenBaseSchema } from "../../../../backend/contracts/gate1";
 import { accessProbeProfile } from "../../../../backend/db/profile-persistence";
 import type { OrderingProfile } from "../../../../backend/contracts/profile";
 
@@ -49,9 +49,9 @@ export async function POST(request: Request) {
   const credential = probeCredential(request);
   if (!credential) return reply({ error: "Probe credential required" }, 401);
 
-  const result = evalTokenRequestSchema
+  const result = evalTokenBaseSchema
     .pick({ diet: true, allergens: true, city: true, budget: true })
-    .strip()
+    .strict()
     .safeParse(await request.json().catch(() => undefined));
   if (!result.success) return reply({ error: "Invalid profile" }, 400);
   return profileResponse(credential, result.data);

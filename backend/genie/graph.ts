@@ -14,6 +14,11 @@ import {
   type AddToCartArguments,
   type UpdateCartArguments,
 } from "../contracts/cart";
+import {
+  catalogueCuisines,
+  searchFieldsSchema,
+  validateSpiceBounds,
+} from "../contracts/search";
 import { genieToolSchemas } from "./mcp";
 import { parseGroqQuota, type GroqQuota } from "./quota";
 import type { toGenieMessages } from "./chat-input";
@@ -73,23 +78,39 @@ export type GenieUsage = {
   totalTokens: number | null;
 };
 
-const budgetCap = search_restaurants.inputSchema.shape.max_total
+const maxDishPriceInr = searchFieldsSchema.shape.max_total
   .unwrap()
   .nullable()
   .describe(
-    "Maximum INR per serving explicitly requested by the user, or null if no cap was requested. Use the stated amount for inclusive caps.",
+    "Maximum INR PER SERVING explicitly requested by the user (NOT cart total), or null if no per-serving cap was requested. Use the stated amount for inclusive caps.",
   );
-const catalogueQuery = search_restaurants.inputSchema.shape.query
+const dishQuery = searchFieldsSchema.shape.query
   .unwrap()
   .nullable()
   .describe(
-    "Literal named dish or restaurant, or null when the user gave no name.",
+    "Literal named dish or food keywords only (NOT the restaurant name), or null when no dish was named.",
+  );
+const restaurantName = searchFieldsSchema.shape.restaurant_name
+  .unwrap()
+  .nullable()
+  .describe(
+    "Literal named restaurant only (NOT the dish name), or null when no restaurant was named. Always populate separately from dish_query for '<dish> from <restaurant>'.",
   );
 const heatFields = {
   min_spice: true,
   max_spice: true,
   preferred_spice: true,
 } as const;
+const heatBounds = searchFieldsSchema
+  .pick(heatFields)
+  .refine(
+    (bounds) =>
+      bounds.min_spice !== undefined ||
+      bounds.max_spice !== undefined ||
+      bounds.preferred_spice !== undefined,
+    { message: "At least one spice bound is required when heat is non-null" },
+  )
+  .superRefine(validateSpiceBounds);
 const heat = z
   .strictObject({
     user_phrase: z
@@ -98,7 +119,7 @@ const heat = z
       .min(1)
       .max(160)
       .describe("Exact words from a user message that request a heat level."),
-    bounds: search_restaurants.inputSchema.pick(heatFields),
+    bounds: heatBounds,
   })
   .nullable()
   .describe("Use null unless the user explicitly asks for a heat level.");
@@ -106,10 +127,41 @@ const eligibilityDiet = z
   .enum(["veg", "jain", "eggetarian"])
   .optional()
   .describe(
-    "A dietary eligibility restriction. Select an exact dish category with dish_type.",
+    "A dietary eligibility restriction (strictly equal or stricter than saved profile). Select an exact dish category with dish_type.",
+  );
+const cuisineEnum = z
+  .enum(catalogueCuisines)
+  .optional()
+  .describe("Exact catalogue cuisine category if explicitly requested.");
+const orderConstraints = z
+  .strictObject({
+    diet: eligibilityDiet,
+    exclude_allergens: searchFieldsSchema.shape.exclude_allergens,
+    max_order_total_inr: z
+      .number()
+      .finite()
+      .nonnegative()
+      .nullable()
+      .optional()
+      .describe(
+        "Explicit ENTIRE CART total cap in INR, inclusive (NOT per-serving dish price). Null removes the order cap.",
+      ),
+    max_eta_minutes: z
+      .int()
+      .nonnegative()
+      .nullable()
+      .optional()
+      .describe(
+        "Explicit delivery time limit in minutes for the order. Null removes the order limit.",
+      ),
+  })
+  .nullable()
+  .optional()
+  .describe(
+    "Per-order constraints to store on the active cart when explicitly requested with the add; omit or use null otherwise.",
   );
 
-const sortBy = search_restaurants.inputSchema.shape.sort_by
+const sortBy = searchFieldsSchema.shape.sort_by
   .unwrap()
   .nullable()
   .describe(
@@ -125,6 +177,149 @@ const saveRejectReason = z.enum([
 const dishIdSchema = z.string().regex(/^D\d{4}$/);
 const orderIdSchema = z.uuid();
 
+const searchFilterInput = searchFieldsSchema
+  .omit({
+    max_total: true,
+    query: true,
+    restaurant_name: true,
+    sort_by: true,
+    limit: true,
+    ...heatFields,
+  })
+  .extend({ diet: eligibilityDiet, cuisine: cuisineEnum })
+  .nullable()
+  .describe(
+    "Only additional filters the user explicitly requested. Use null when the dedicated fields cover the request.",
+  );
+const menuFilterInput = searchFieldsSchema
+  .omit({
+    max_total: true,
+    query: true,
+    restaurant_name: true,
+    sort_by: true,
+    limit: true,
+    cuisine: true,
+    min_rating: true,
+    ...heatFields,
+  })
+  .extend({ diet: eligibilityDiet })
+  .nullable()
+  .describe(
+    "Only additional dish filters the user explicitly requested. Use null when the dedicated fields cover the request.",
+  );
+
+const updateCartDecisionSchema = z
+  .strictObject({
+    action: z.literal("update_cart"),
+    operation: z.enum(["set_quantity", "remove", "swap", "clear"]),
+    dish_id: dishIdSchema.nullable(),
+    position: z.int().min(1).max(3).nullable(),
+    replacement_dish_id: dishIdSchema.nullable(),
+    replacement_position: z.int().min(1).max(3).nullable(),
+    quantity: z.int().positive().max(50).nullable(),
+  })
+  .superRefine((value, ctx) => {
+    if (value.operation === "clear") {
+      for (const field of [
+        "dish_id",
+        "position",
+        "replacement_dish_id",
+        "replacement_position",
+        "quantity",
+      ] as const) {
+        if (value[field] !== null) {
+          ctx.addIssue({
+            code: "custom",
+            path: [field],
+            message: `${field} must be null when operation is clear`,
+          });
+        }
+      }
+    } else if (value.operation === "set_quantity") {
+      if (value.quantity === null) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["quantity"],
+          message: "quantity is required when operation is set_quantity",
+        });
+      }
+      if (value.replacement_dish_id !== null) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["replacement_dish_id"],
+          message: "replacement_dish_id must be null for set_quantity",
+        });
+      }
+      if (value.replacement_position !== null) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["replacement_position"],
+          message: "replacement_position must be null for set_quantity",
+        });
+      }
+    } else if (value.operation === "remove") {
+      for (const field of [
+        "replacement_dish_id",
+        "replacement_position",
+        "quantity",
+      ] as const) {
+        if (value[field] !== null) {
+          ctx.addIssue({
+            code: "custom",
+            path: [field],
+            message: `${field} must be null when operation is remove`,
+          });
+        }
+      }
+    } else if (value.operation === "swap") {
+      if (value.quantity !== null) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["quantity"],
+          message: "quantity must be null when operation is swap",
+        });
+      }
+      if (
+        value.replacement_dish_id === null &&
+        value.replacement_position === null
+      ) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["replacement_dish_id"],
+          message:
+            "Provide replacement_dish_id or replacement_position when operation is swap",
+        });
+      }
+    }
+  });
+
+const savePreferenceDecisionSchema = z
+  .strictObject({
+    action: z.literal("save_preference"),
+    preferred_spice: z.int().min(0).max(5).nullable(),
+    preference: z.string().trim().min(1).max(120).nullable(),
+    reject_reason: saveRejectReason.nullable(),
+  })
+  .superRefine((value, ctx) => {
+    if (value.reject_reason !== null) {
+      if (value.preferred_spice !== null || value.preference !== null) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["reject_reason"],
+          message:
+            "preferred_spice and preference must be null when reject_reason is set",
+        });
+      }
+    } else if (value.preferred_spice === null && value.preference === null) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["preference"],
+        message:
+          "Provide preferred_spice, preference, or reject_reason on save_preference",
+      });
+    }
+  });
+
 const decisionSchema = z.discriminatedUnion("action", [
   z.strictObject({
     action: z.literal("search_restaurants"),
@@ -136,42 +331,31 @@ const decisionSchema = z.discriminatedUnion("action", [
       .describe(
         "True only for a new open-ended or personalized discovery request. False for refinements or named lookups.",
       ),
-    budget_cap_inr: budgetCap,
-    catalogue_query: catalogueQuery,
+    max_dish_price_inr: maxDishPriceInr,
+    dish_query: dishQuery,
+    restaurant_name: restaurantName,
     heat,
     sort_by: sortBy,
-    input: search_restaurants.inputSchema
-      .omit({ max_total: true, query: true, sort_by: true, ...heatFields })
-      .extend({ diet: eligibilityDiet })
-      .nullable()
-      .describe(
-        "Only additional filters the user explicitly requested. Use null when the dedicated fields cover the request.",
-      ),
+    input: searchFilterInput,
   }),
   z.strictObject({
     action: z.literal("get_menu"),
-    budget_cap_inr: budgetCap,
-    catalogue_query: catalogueQuery,
+    restaurant_id: get_menu.inputSchema.shape.restaurant_id,
+    max_dish_price_inr: maxDishPriceInr,
+    dish_query: dishQuery,
     heat,
     sort_by: sortBy,
-    input: get_menu.inputSchema
-      .omit({
-        reference_dish_id: true,
-        milder: true,
-        max_total: true,
-        query: true,
-        sort_by: true,
-        ...heatFields,
-      })
-      .extend({ diet: eligibilityDiet }),
+    input: menuFilterInput,
   }),
   z.strictObject({
     action: z.literal("find_substitute"),
     dish_id: dishIdSchema.nullable(),
     milder: z.boolean(),
-    input: search_restaurants.inputSchema
-      .omit({ limit: true })
-      .extend({ diet: eligibilityDiet }),
+    max_dish_price_inr: maxDishPriceInr,
+    dish_query: dishQuery,
+    heat,
+    sort_by: sortBy,
+    input: menuFilterInput,
   }),
   z.strictObject({ action: z.literal("view_cart") }),
   z.strictObject({
@@ -179,26 +363,21 @@ const decisionSchema = z.discriminatedUnion("action", [
     dish_id: dishIdSchema.nullable(),
     position: z.int().min(1).max(3).nullable(),
     quantity: z.int().positive().max(50).nullable(),
+    constraints: orderConstraints,
   }),
-  z.strictObject({
-    action: z.literal("update_cart"),
-    operation: z.enum(["set_quantity", "remove", "swap", "clear"]),
-    dish_id: dishIdSchema.nullable(),
-    position: z.int().min(1).max(3).nullable(),
-    replacement_dish_id: dishIdSchema.nullable(),
-    replacement_position: z.int().min(1).max(3).nullable(),
-    quantity: z.int().positive().max(50).nullable(),
-  }),
+  updateCartDecisionSchema,
   z.strictObject({ action: z.literal("preview_order") }),
   z.strictObject({ action: z.literal("confirm_pending") }),
   z.strictObject({ action: z.literal("decline_pending") }),
   z.strictObject({
     action: z.literal("track_order"),
     order_id: orderIdSchema.nullable(),
+    order_position: z.int().min(1).max(50).nullable(),
   }),
   z.strictObject({
     action: z.literal("cancel_order"),
     order_id: orderIdSchema.nullable(),
+    order_position: z.int().min(1).max(50).nullable(),
   }),
   z.strictObject({
     action: z.literal("get_order_history"),
@@ -208,12 +387,7 @@ const decisionSchema = z.discriminatedUnion("action", [
     action: z.literal("dish_reference"),
     position: z.int().min(1).max(3),
   }),
-  z.strictObject({
-    action: z.literal("save_preference"),
-    preferred_spice: z.int().min(0).max(5).nullable(),
-    preference: z.string().trim().min(1).max(120).nullable(),
-    reject_reason: saveRejectReason.nullable(),
-  }),
+  savePreferenceDecisionSchema,
   z.strictObject({
     action: z.literal("clarify"),
     topic: z.enum(topics),
@@ -308,7 +482,7 @@ export async function decideGenieTurn(
 
 type ReadDecision = Extract<
   Decision,
-  { action: "search_restaurants" | "get_menu" }
+  { action: "search_restaurants" | "get_menu" | "find_substitute" }
 >;
 type Plan =
   | {
@@ -388,13 +562,14 @@ const context = Annotation.Root({
 
 function requestedFilters(decision: ReadDecision) {
   return {
-    ...decision.input,
-    ...(decision.budget_cap_inr === null
+    ...(decision.input ?? {}),
+    ...(decision.max_dish_price_inr === null
       ? {}
-      : { max_total: decision.budget_cap_inr }),
-    ...(decision.catalogue_query === null
-      ? {}
-      : { query: decision.catalogue_query }),
+      : { max_total: decision.max_dish_price_inr }),
+    ...(decision.dish_query === null ? {} : { query: decision.dish_query }),
+    ...("restaurant_name" in decision && decision.restaurant_name !== null
+      ? { restaurant_name: decision.restaurant_name }
+      : {}),
     ...(decision.sort_by === null ? {} : { sort_by: decision.sort_by }),
     ...decision.heat?.bounds,
   };
@@ -471,6 +646,7 @@ function describeSearchFilters(
   const label = tags.join(" ");
   const suffix: string[] = [];
   if (filters.query) suffix.push(`matching "${filters.query}"`);
+  if (filters.restaurant_name) suffix.push(`from ${filters.restaurant_name}`);
   if (filters.max_total !== undefined) {
     suffix.push(`up to ₹${filters.max_total}`);
   }
@@ -585,13 +761,13 @@ function present(
         displayed: [],
       };
     }
-    const lines = out.orders.map((order) => {
+    const lines = out.orders.map((order, index) => {
       const status = order.status.toLowerCase().replaceAll("_", " ");
       const date = new Date(order.placed_at).toLocaleDateString("en-IN", {
         day: "numeric",
         month: "short",
       });
-      return `• ${order.restaurant.name} · ₹${order.total} · ${status} (${date})`;
+      return `${index + 1}. ${order.restaurant.name} · ₹${order.total} · ${status} (${date})`;
     });
     return {
       text: [`Here are your recent orders:`, ...lines].join("\n"),
@@ -653,6 +829,7 @@ function present(
       eta_minutes: number;
       spice_level: number;
       veg_type: "veg" | "egg" | "nonveg";
+      jain_friendly: boolean;
       allergens: z.output<
         typeof get_menu.outputSchema
       >["dishes"][number]["allergens"];
@@ -701,6 +878,17 @@ function present(
       : options.slice(0, 3);
 
   const countWord = shown.length === 1 ? "option" : "options";
+  const singleSearchRestaurant =
+    name === "search_restaurants"
+      ? (output as z.output<typeof search_restaurants.outputSchema>).restaurants
+      : [];
+  const pinnedVenue =
+    plan.name === "search_restaurants" &&
+    name === "search_restaurants" &&
+    Boolean(plan.input.restaurant_name) &&
+    singleSearchRestaurant.length === 1
+      ? singleSearchRestaurant[0]!
+      : null;
   let leadIn: string;
   if (name === "get_menu") {
     const restaurantName = (output as z.output<typeof get_menu.outputSchema>)
@@ -709,6 +897,13 @@ function present(
       shown.length === 1
         ? `Here is the matching option from ${restaurantName}:`
         : `Here are ${shown.length} options from ${restaurantName}:`;
+  } else if (pinnedVenue && plan.name === "search_restaurants") {
+    const { restaurant_name: _venue, ...otherFilters } = plan.input;
+    const { label, suffix } = describeSearchFilters(otherFilters);
+    const noun = label ? `${label} ${countWord}` : countWord;
+    leadIn = suffix
+      ? `Here ${shown.length === 1 ? "is" : "are"} ${shown.length} ${noun} from ${pinnedVenue.name} ${suffix}:`
+      : `Here ${shown.length === 1 ? "is" : "are"} ${shown.length} ${noun} from ${pinnedVenue.name}:`;
   } else {
     const { label, suffix } = describeSearchFilters(filters);
     const noun = label ? `${label} ${countWord}` : countWord;
@@ -719,7 +914,7 @@ function present(
 
   const choices = shown.map(({ dish, restaurant }) => {
     const details = describeDish(dish);
-    return name === "get_menu"
+    return name === "get_menu" || pinnedVenue
       ? `• ${dish.name} · ${details}`
       : `• ${dish.name} — ${restaurant.name} · ${details}`;
   });
@@ -740,7 +935,15 @@ function present(
       "Heads up: the catalogue doesn't list nutrition or verified taste tags, so these are the closest semantic matches available.",
     );
   }
-  if (name === "search_restaurants") {
+  if (pinnedVenue) {
+    if (pinnedVenue.has_more && pinnedVenue.total_matches) {
+      lines.push(
+        `Showing ${shown.length} of ${pinnedVenue.total_matches} matching dishes — want to browse the full menu, add one to your cart, or narrow by dish, budget, spice, or delivery time?`,
+      );
+    } else if (shown.length > 1) {
+      lines.push("Want to add one to your cart or filter this menu further?");
+    }
+  } else if (name === "search_restaurants") {
     lines.push(
       "Want to check one of these menus, add one to your cart, or narrow by budget, spice, or delivery time?",
     );
@@ -757,6 +960,11 @@ function present(
       dishName: dish.name,
       restaurantId: restaurant.id,
       restaurantName: restaurant.name,
+      price: dish.price,
+      etaMinutes: dish.eta_minutes,
+      spiceLevel: dish.spice_level,
+      vegType: dish.veg_type,
+      jainFriendly: dish.jain_friendly,
     })),
   };
 }
@@ -982,7 +1190,8 @@ export function createGenieTurn(checkpointer?: BaseCheckpointSaver) {
             const recallMemory =
               Boolean(decision.use_memory) &&
               decision.change === "new" &&
-              input.query === undefined;
+              input.query === undefined &&
+              input.restaurant_name === undefined;
             plan = {
               name: decision.action,
               input,
@@ -996,7 +1205,10 @@ export function createGenieTurn(checkpointer?: BaseCheckpointSaver) {
           case "get_menu":
             plan = {
               name: decision.action,
-              input: get_menu.inputSchema.parse(requestedFilters(decision)),
+              input: get_menu.inputSchema.parse({
+                ...requestedFilters(decision),
+                restaurant_id: decision.restaurant_id,
+              }),
             };
             break;
           case "dish_reference": {
@@ -1008,7 +1220,13 @@ export function createGenieTurn(checkpointer?: BaseCheckpointSaver) {
                 memoryToSave: null,
                 directReply: null,
               };
-            const { limit: _limit, ...filters } = thread.search ?? {};
+            const {
+              limit: _limit,
+              cuisine: _cuisine,
+              min_rating: _minRating,
+              restaurant_name: _restaurantName,
+              ...filters
+            } = thread.search ?? {};
             plan = {
               name: "get_menu",
               dishId: reference.dishId,
@@ -1036,12 +1254,32 @@ export function createGenieTurn(checkpointer?: BaseCheckpointSaver) {
                 directReply: null,
               };
             }
+            const rawConstraints = decision.constraints;
+            const constraints = rawConstraints
+              ? {
+                  ...(rawConstraints.diet === undefined
+                    ? {}
+                    : { diet: rawConstraints.diet }),
+                  ...(rawConstraints.exclude_allergens === undefined
+                    ? {}
+                    : { exclude_allergens: rawConstraints.exclude_allergens }),
+                  ...(rawConstraints.max_order_total_inr === undefined
+                    ? {}
+                    : { max_total: rawConstraints.max_order_total_inr }),
+                  ...(rawConstraints.max_eta_minutes === undefined
+                    ? {}
+                    : { max_eta_minutes: rawConstraints.max_eta_minutes }),
+                }
+              : undefined;
             plan = {
               name: "add_to_cart",
               input: add_to_cart.inputSchema.parse({
                 dish_id: targetId,
                 quantity: decision.quantity ?? 1,
                 idempotency_key: crypto.randomUUID(),
+                ...(constraints && Object.keys(constraints).length > 0
+                  ? { constraints }
+                  : {}),
               }),
             };
             break;
@@ -1128,18 +1366,48 @@ export function createGenieTurn(checkpointer?: BaseCheckpointSaver) {
             plan = { name: "confirm_pending", approval };
             break;
           }
-          case "track_order":
+          case "track_order": {
+            const resolvedOrderId =
+              decision.order_id ??
+              (decision.order_position !== null
+                ? (thread.recentOrders?.[decision.order_position - 1]?.orderId ??
+                  null)
+                : (thread.lastOrderId ?? null));
+            if (decision.order_position !== null && !resolvedOrderId) {
+              return {
+                decision: { action: "clarify", topic: "order" } as const,
+                plan: null,
+                memoryToSave: null,
+                directReply: null,
+              };
+            }
             plan = {
               name: "track_order",
-              orderId: decision.order_id ?? thread.lastOrderId ?? null,
+              orderId: resolvedOrderId,
             };
             break;
-          case "cancel_order":
+          }
+          case "cancel_order": {
+            const resolvedOrderId =
+              decision.order_id ??
+              (decision.order_position !== null
+                ? (thread.recentOrders?.[decision.order_position - 1]?.orderId ??
+                  null)
+                : (thread.lastOrderId ?? null));
+            if (decision.order_position !== null && !resolvedOrderId) {
+              return {
+                decision: { action: "clarify", topic: "order" } as const,
+                plan: null,
+                memoryToSave: null,
+                directReply: null,
+              };
+            }
             plan = {
               name: "request_cancel_order",
-              orderId: decision.order_id ?? thread.lastOrderId ?? null,
+              orderId: resolvedOrderId,
             };
             break;
+          }
           case "get_order_history":
             plan = {
               name: "get_order_history",
@@ -1380,13 +1648,16 @@ export function createGenieTurn(checkpointer?: BaseCheckpointSaver) {
             "refine",
             [
               "query",
+              "restaurant_name",
+              "cuisine",
+              "min_rating",
               "preference",
               "limit",
               ...(request.milder
                 ? ["min_spice" as const, "preferred_spice" as const]
                 : []),
             ],
-            request.input,
+            requestedFilters(request),
           );
           activePlan = {
             name: "get_menu",
@@ -1994,14 +2265,31 @@ export function createGenieTurn(checkpointer?: BaseCheckpointSaver) {
         let nextApproval: PendingApproval | null =
           thread.pendingApproval ?? null;
         let nextLastOrderId: string | null = thread.lastOrderId ?? null;
+        let nextActiveRestaurant: ThreadState["activeRestaurant"] =
+          thread.activeRestaurant ?? null;
+        let nextRecentOrders: ThreadState["recentOrders"] =
+          thread.recentOrders ?? [];
         let nextTopic: ThreadState["topic"] = thread.topic;
 
         switch (result.name) {
           case "search_restaurants":
             nextTopic = "search";
+            nextActiveRestaurant =
+              plan.name === "search_restaurants" &&
+              plan.input.restaurant_name &&
+              result.output.restaurants.length === 1
+                ? {
+                    id: result.output.restaurants[0]!.id,
+                    name: result.output.restaurants[0]!.name,
+                  }
+                : null;
             break;
           case "get_menu":
             nextTopic = "menu";
+            nextActiveRestaurant = {
+              id: result.output.restaurant.id,
+              name: result.output.restaurant.name,
+            };
             break;
           case "view_cart":
             nextTopic = "cart";
@@ -2048,8 +2336,26 @@ export function createGenieTurn(checkpointer?: BaseCheckpointSaver) {
                 doubleConfirmationRequired: true,
               };
             } else {
+              const restaurantName =
+                thread.pendingApproval?.kind === "order_preview"
+                  ? thread.pendingApproval.restaurantName
+                  : "your restaurant";
               nextApproval = null;
               nextLastOrderId = result.output.order_id ?? nextLastOrderId;
+              if (result.output.order_id) {
+                nextRecentOrders = [
+                  {
+                    orderId: result.output.order_id,
+                    restaurantName,
+                    total: result.output.total,
+                    status: result.output.status,
+                    placedAt: new Date().toISOString(),
+                  },
+                  ...nextRecentOrders.filter(
+                    (o) => o.orderId !== result.output.order_id,
+                  ),
+                ].slice(0, 50);
+              }
             }
             break;
           }
@@ -2057,6 +2363,11 @@ export function createGenieTurn(checkpointer?: BaseCheckpointSaver) {
           case "cancel_order":
             nextTopic = "order";
             nextLastOrderId = result.output.order_id;
+            nextRecentOrders = nextRecentOrders.map((order) =>
+              order.orderId === result.output.order_id
+                ? { ...order, status: result.output.status }
+                : order,
+            );
             if (result.name === "cancel_order") nextApproval = null;
             break;
           case "get_order_history":
@@ -2064,6 +2375,13 @@ export function createGenieTurn(checkpointer?: BaseCheckpointSaver) {
             if (result.output.orders[0]?.order_id) {
               nextLastOrderId = result.output.orders[0].order_id;
             }
+            nextRecentOrders = result.output.orders.map((order) => ({
+              orderId: order.order_id,
+              restaurantName: order.restaurant.name,
+              total: order.total,
+              status: order.status,
+              placedAt: order.placed_at,
+            }));
             break;
         }
 
@@ -2085,11 +2403,13 @@ export function createGenieTurn(checkpointer?: BaseCheckpointSaver) {
               result.name === "get_menu"
                 ? displayed
                 : thread.displayed,
+            activeRestaurant: nextActiveRestaurant,
             topic: nextTopic,
             pending: null,
             pendingApproval: nextApproval,
             pendingSwapDishId: nextPendingSwapDishId,
             lastOrderId: nextLastOrderId,
+            recentOrders: nextRecentOrders,
             recentTurns: appendRecentTurn(
               thread.recentTurns,
               latestUserText(runtime.context!.messages),

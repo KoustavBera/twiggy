@@ -149,7 +149,8 @@ export function applyMemoryHints(
     if (
       hint.preference !== undefined &&
       next.preference === undefined &&
-      next.query === undefined
+      next.query === undefined &&
+      next.restaurant_name === undefined
     ) {
       next.preference = hint.preference;
       applied.add("preference");

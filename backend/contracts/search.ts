@@ -1,21 +1,75 @@
 import { z } from "zod";
 import { orderingProfileSchema, requestConstraintsSchema } from "./profile";
 
-export const searchArgumentsSchema = requestConstraintsSchema.extend({
+export const catalogueCuisines = [
+  "Biryani",
+  "Chinese",
+  "Desserts",
+  "Healthy",
+  "North Indian",
+  "Seafood",
+  "South Indian",
+  "Street Food",
+] as const;
+
+export function validateSpiceBounds(
+  value: {
+    min_spice?: number;
+    max_spice?: number;
+    preferred_spice?: number;
+  },
+  ctx: z.RefinementCtx,
+) {
+  if (
+    value.min_spice !== undefined &&
+    value.max_spice !== undefined &&
+    value.min_spice > value.max_spice
+  ) {
+    ctx.addIssue({
+      code: "custom",
+      path: ["max_spice"],
+      message: "max_spice must be greater than or equal to min_spice",
+    });
+  }
+  if (
+    value.preferred_spice !== undefined &&
+    value.min_spice !== undefined &&
+    value.preferred_spice < value.min_spice
+  ) {
+    ctx.addIssue({
+      code: "custom",
+      path: ["preferred_spice"],
+      message: "preferred_spice must be greater than or equal to min_spice",
+    });
+  }
+  if (
+    value.preferred_spice !== undefined &&
+    value.max_spice !== undefined &&
+    value.preferred_spice > value.max_spice
+  ) {
+    ctx.addIssue({
+      code: "custom",
+      path: ["preferred_spice"],
+      message: "preferred_spice must be less than or equal to max_spice",
+    });
+  }
+}
+
+export const searchFieldsSchema = requestConstraintsSchema.extend({
   max_total: requestConstraintsSchema.shape.max_total.describe(
-    "Explicit price cap in INR for one serving",
+    "Explicit PER-SERVING dish price cap in INR (NOT cart total)",
   ),
   max_eta_minutes: requestConstraintsSchema.shape.max_eta_minutes.describe(
     "Maximum estimated delivery time in minutes",
   ),
   diet: requestConstraintsSchema.shape.diet.describe(
-    "Eligibility restriction only. nonveg permits all types. Use dish_type to request only one type.",
+    "Eligibility restriction only (stricter or equal to saved profile; nonveg permits all types). Use dish_type to request only one dish category.",
   ),
   dish_type: z
     .enum(["veg", "egg", "nonveg"])
     .optional()
     .describe(
-      "Exact dish type requested, intersected with saved diet. Use nonveg for meat or fish only.",
+      "Exact dish category requested (veg, egg, or nonveg), intersected with saved diet. Use nonveg for meat or fish only; use diet='jain' for Jain-friendly dishes.",
     ),
   min_spice: z
     .int()
@@ -38,6 +92,15 @@ export const searchArgumentsSchema = requestConstraintsSchema.extend({
     .describe(
       "Optional soft food description for semantic ranking only, never a verified attribute. Omit when structured fields express the request.",
     ),
+  restaurant_name: z
+    .string()
+    .trim()
+    .min(1)
+    .max(120)
+    .optional()
+    .describe(
+      "Required literal restaurant name filter only. Set separately from query when the user names both a dish and a restaurant (e.g. dish in query, venue in restaurant_name).",
+    ),
   query: z
     .string()
     .trim()
@@ -45,9 +108,17 @@ export const searchArgumentsSchema = requestConstraintsSchema.extend({
     .max(160)
     .optional()
     .describe(
-      "Required literal name keywords only. Omit for filter-only searches. Never include preferences, dish type, heat, price or timing.",
+      "Required literal dish name or keyword filter. Put venue names in restaurant_name when known. Never include preferences, dish type, heat, price or timing.",
     ),
-  cuisine: z.string().trim().min(1).max(80).optional(),
+  cuisine: z
+    .string()
+    .trim()
+    .min(1)
+    .max(80)
+    .optional()
+    .describe(
+      `Cuisine filter (catalogue values: ${catalogueCuisines.join(", ")})`,
+    ),
   min_rating: z
     .number()
     .min(0)
@@ -74,8 +145,12 @@ export const searchArgumentsSchema = requestConstraintsSchema.extend({
     .describe("Maximum number of restaurants, default 3"),
 });
 
+export const searchArgumentsSchema =
+  searchFieldsSchema.superRefine(validateSpiceBounds);
+
 export const dishMatchSchema = z.strictObject({
   id: z.string(),
+  restaurant_id: z.string().optional(),
   name: z.string(),
   price: z.int().nonnegative().describe("Price per serving in INR"),
   eta_minutes: z
@@ -115,6 +190,17 @@ export const searchResultsSchema = z
           city: z.string(),
           rating: z.number().min(0).max(5),
           dishes: z.array(dishMatchSchema).min(1).max(3),
+          total_matches: z
+            .int()
+            .nonnegative()
+            .optional()
+            .describe("Total eligible matching dishes at this restaurant"),
+          has_more: z
+            .boolean()
+            .optional()
+            .describe(
+              "True when more eligible matching dishes exist than returned in dishes",
+            ),
         }),
       )
       .max(10),
@@ -134,6 +220,7 @@ export function searchTrace(input: unknown) {
   if (!parsed.success) return;
   const filters = { ...parsed.data };
   delete filters.query;
+  delete filters.restaurant_name;
   delete filters.preference;
   delete filters.cuisine;
   return filters;

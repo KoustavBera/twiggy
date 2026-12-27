@@ -27,6 +27,7 @@ import {
   requiredChanges,
 } from "./search-ranking";
 import { routeSearchQuery } from "./search-routing";
+import { searchWords } from "./search-words";
 
 const lookupQueryEmbedding = createQueryEmbeddingCache(encodeQuery);
 
@@ -148,6 +149,19 @@ export async function searchRestaurants(
         }
       }
     }
+    const route = routing?.route;
+    const restaurantNameWords = options.restaurant_name
+      ? searchWords(options.restaurant_name)
+      : [];
+    if (options.restaurant_name && !restaurantNameWords.length) {
+      return {
+        results: searchResultsSchema.parse({ restaurants: [] }),
+        retrieval: route ? { route, source: "sql" } : undefined,
+      };
+    }
+    const normalizedCuisine = options.cuisine
+      ? searchWords(options.cuisine).join(" ")
+      : undefined;
     const selectRows = (limits: typeof constraints) =>
       db
         .select({
@@ -175,11 +189,17 @@ export async function searchRestaurants(
               ? lt(dishes.spice_level, reference.spice_level)
               : undefined,
             scope ? eq(restaurants.id, scope.restaurantId) : undefined,
+            restaurantNameWords.length
+              ? sql`regexp_split_to_array(lower(${restaurants.name}), '[^a-z0-9]+') @> array[${sql.join(
+                  restaurantNameWords.map((word) => sql`${word}`),
+                  sql`, `,
+                )}]::text[]`
+              : undefined,
             options.cuisine === undefined
               ? undefined
               : eq(
-                  sql`lower(${restaurants.cuisine})`,
-                  options.cuisine.toLowerCase(),
+                  sql`trim(regexp_replace(lower(${restaurants.cuisine}), '[^a-z0-9]+', ' ', 'g'))`,
+                  normalizedCuisine ?? "",
                 ),
             options.min_rating === undefined
               ? undefined
@@ -196,7 +216,6 @@ export async function searchRestaurants(
           ),
         );
     const eligibleRows = selectRows(constraints);
-    const route = routing?.route;
     async function finish(results: ReturnType<typeof rankSearchResults>) {
       if (
         !results.restaurants.length &&
@@ -211,7 +230,12 @@ export async function searchRestaurants(
         });
         const changes = requiredChanges(
           candidateSchema.array().parse(diagnostics),
-          { query: options.query, max_total, max_eta_minutes },
+          {
+            query: options.query,
+            restaurant_name: options.restaurant_name,
+            max_total,
+            max_eta_minutes,
+          },
         );
         if (changes)
           return searchResultsSchema.parse({

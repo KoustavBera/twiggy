@@ -1,5 +1,8 @@
+import { sql } from "drizzle-orm";
 import {
+  bigint,
   bigserial,
+  check,
   foreignKey,
   boolean,
   doublePrecision,
@@ -49,9 +52,10 @@ export const carts = privateSchema.table("carts", {
     .$type<z.infer<typeof cartSnapshotSchema>>()
     .notNull(),
   constraints: jsonb().$type<CartConstraints>().notNull().default({}),
-  approvedTotal: doublePrecision("approved_total"),
+  approvedTotal: bigint("approved_total", { mode: "number" }),
 });
 
+// Physical table name kept as cart_add_requests for zero-downtime compatibility.
 export const cartMutationRequests = privateSchema.table(
   "cart_add_requests",
   {
@@ -68,8 +72,8 @@ export const orderPreviews = privateSchema.table(
   {
     confirmationId: uuid("confirmation_id").primaryKey(),
     userId: uuid("user_id").notNull(),
-    cartRevision: doublePrecision("cart_revision").notNull(),
-    total: doublePrecision().notNull(),
+    cartRevision: bigint("cart_revision", { mode: "number" }).notNull(),
+    total: bigint({ mode: "number" }).notNull(),
     stage: integer().notNull(),
     issuedAt: timestamp("issued_at", { withTimezone: true }).notNull(),
     expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
@@ -79,6 +83,7 @@ export const orderPreviews = privateSchema.table(
   },
   (table) => [
     index("order_previews_owner_idx").on(table.userId, table.expiresAt),
+    check("order_previews_stage_check", sql`${table.stage} IN (1, 2)`),
   ],
 );
 
@@ -136,7 +141,17 @@ export const dishes = privateSchema.table(
     prep_minutes: integer().notNull(),
     rating: doublePrecision().notNull(),
   },
-  (table) => [index("dishes_restaurant_id_idx").on(table.restaurant_id)],
+  (table) => [
+    index("dishes_restaurant_id_idx").on(table.restaurant_id),
+    check(
+      "dishes_veg_type_check",
+      sql`${table.veg_type} IN ('veg', 'egg', 'nonveg')`,
+    ),
+    check(
+      "dishes_spice_level_check",
+      sql`${table.spice_level} BETWEEN 0 AND 5`,
+    ),
+  ],
 );
 
 export const dishEmbeddings = privateSchema.table(
