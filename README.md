@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  <strong>AI food discovery and ordering over an authenticated remote MCP server — built for India-AI-Hack by AccioJobs.</strong>
+  <strong>AI food discovery and ordering over an authenticated remote MCP server</strong>
 </p>
 
 <p align="center">
